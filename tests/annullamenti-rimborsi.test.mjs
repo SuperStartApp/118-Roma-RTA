@@ -27,6 +27,10 @@ function load(file, dependencies = {}) {
 
 const stato = load("app/lib/stato-prenotazione.ts");
 const operazioni = load("app/lib/operazioni-prenotazioni.ts", { "./stato-prenotazione": stato });
+const tempi = load("app/lib/tempi-servizio.ts");
+const { condizioniWhatsApp } = load("app/lib/condizioni-whatsapp.ts", {
+  "./stato-prenotazione": stato, "./tempi-servizio": tempi,
+});
 
 function prenotazione(values = {}) {
   return {
@@ -46,11 +50,19 @@ function database(initial, options = {}) {
     from: () => {
       const conditions = [];
       let patch;
-      const matching = () => rows.filter((row) => conditions.every(([key, value]) => row[key] === value));
+      let alternativa = () => true;
+      const matching = () => rows.filter((row) => alternativa(row) && conditions.every(([key, value]) => row[key] === value));
       const query = {
         update: (values) => { patch = values; return query; },
         eq: (key, value) => { conditions.push([key, value]); return query; },
         is: (key, value) => { conditions.push([key, value]); return query; },
+        or: (filtro) => {
+          const corrispondenza = /^data_appuntamento\.eq\.(\d{4}-\d{2}-\d{2}),and\(ora_inizio_effettiva\.not\.is\.null,ora_fine_effettiva\.is\.null\)$/.exec(filtro);
+          assert.ok(corrispondenza);
+          alternativa = (row) => row.data_appuntamento === corrispondenza[1]
+            || (row.ora_inizio_effettiva != null && row.ora_fine_effettiva == null);
+          return query;
+        },
         select: () => query,
         order: () => query,
         delete: () => { throw new Error("DELETE non consentito nei test"); },
@@ -158,12 +170,16 @@ test("7. agenda e dashboard autista escludono le corse annullate", async () => {
   const active = prenotazione();
   const cancelled = prenotazione({ id: "annullata", annullata_il: "2026-11-08T10:00:00Z" });
   const other = prenotazione({ id: "altra", autista_id: "altro-autista" });
-  const db = database([active, cancelled, other]);
+  const inCorso = prenotazione({
+    id: "in-corso-da-ieri", data_appuntamento: "2026-11-07", ora_inizio_effettiva: "2026-11-07T22:00:00Z",
+  });
+  const conclusa = { ...inCorso, id: "conclusa-ieri", ora_fine_effettiva: "2026-11-07T23:00:00Z" };
+  const db = database([active, cancelled, other, inCorso, conclusa]);
   let agendaRows;
   await functionFromPage("app/(centrale)/agenda/page.tsx", "fetchCorseOggi", {
     supabase: db.client, setLoading: () => {}, setCorse: (rows) => { agendaRows = rows; },
   })("2026-11-08");
-  assert.deepEqual(agendaRows.map((p) => p.id).sort(), ["altra", "corsa-demo"]);
+  assert.deepEqual(agendaRows.map((p) => p.id).sort(), ["altra", "corsa-demo", "in-corso-da-ieri"]);
   const filtri = [];
   const query = { select: () => query, order: () => query,
     eq: (...args) => { filtri.push(args); return query; },
@@ -177,6 +193,56 @@ test("7. agenda e dashboard autista escludono le corse annullate", async () => {
   assert.equal(risposta.status, 200);
   assert.deepEqual(filtri, [["assegnazioni.autista_id", "autista-demo"], ["annullata_il", null]]);
   assert.equal(db.writes.length, 0);
+});
+
+test("API autista: entrambi gli assegnati ricevono le stesse marcature e i campi operativi", async () => {
+  const corsa = { id: "corsa-demo", ore_incluse: 2, partenza_interno: "Scala A", arrivo_interno: "Interno 3",
+    ora_inizio_effettiva: "2026-11-08T10:00:00Z", ora_fine_effettiva: null };
+  const assegnati = ["primo", "secondo"];
+  for (const id of [...assegnati, "estraneo"]) {
+    let filtro;
+    const query = {
+      select: (campi) => {
+        assert.match(campi, /roma_rta_prenotazioni_autisti!inner/);
+        for (const campo of ["ore_incluse", "partenza_interno", "arrivo_interno"]) assert.ok(campi.includes(campo));
+        assert.doesNotMatch(campi, /costo|numero_tessera|codice_fiscale|patologia/);
+        return query;
+      },
+      eq: (campo, valore) => { assert.equal(campo, "assegnazioni.autista_id"); filtro = valore; return query; },
+      is: () => query,
+      order: () => query,
+      limit: async () => ({ data: assegnati.includes(filtro) ? [corsa] : [] }),
+    };
+    const risposta = await functionFromPage("app/api/autista/corse/route.ts", "GET", {
+      sessioneAutista: async () => ({ autista_id: id }), noStore: {}, Response,
+      createSupabaseServerClient: () => ({ from: () => query }),
+    })();
+    assert.equal(risposta.status, 200);
+    assert.deepEqual((await risposta.json()).corse, assegnati.includes(id) ? [corsa] : []);
+  }
+});
+
+test("Tempi: soglia frazionaria, passaggio di data e riepilogo stabile dopo la fine", () => {
+  const corsa = { ore_incluse: "1.5", ora_inizio_effettiva: "2026-11-08T23:30:00+01:00" };
+  const soglia = Date.parse("2026-11-09T01:00:00+01:00");
+  assert.equal(tempi.tempiServizio(corsa, soglia).extra, 0);
+  assert.equal(tempi.tempiServizio(corsa, soglia + 1).extra, 1);
+  assert.equal(tempi.tempiServizio({ ...corsa, ore_incluse: 0 }, soglia).extra, null);
+  assert.equal(tempi.tempiServizio({ ...corsa, ora_inizio_effettiva: null }, soglia).effettivi, null);
+  const conclusa = { ...corsa, ora_fine_effettiva: "2026-11-09T01:42:59+01:00" };
+  const riepilogo = tempi.tempiServizio(conclusa, soglia + 5_000_000);
+  assert.equal(riepilogo.extra, 2_579_000);
+  assert.equal(tempi.formattaDurata(riepilogo.extra), "0 h 42 min");
+  assert.deepEqual(riepilogo, tempi.tempiServizio(conclusa, soglia + 9_000_000));
+});
+
+test("WhatsApp: mostra solo importi e durate valorizzati e validi", () => {
+  assert.equal(condizioniWhatsApp({ costo: 0, ore_incluse: "", costo_ora_supplementare: null }), "");
+  const testo = condizioniWhatsApp({ costo: "120.50", ore_incluse: "1.5", costo_ora_supplementare: 30 });
+  assert.match(testo, /Importo concordato.*120,50/);
+  assert.match(testo, /Durata inclusa.*1,5 h/);
+  assert.match(testo, /Costo per ogni ora aggiuntiva.*30,00/);
+  assert.doesNotMatch(condizioniWhatsApp({ costo: 70, costo_ora_supplementare: -10 }), /aggiuntiva/);
 });
 
 test("8. report: sei totali coerenti per i cinque stati", () => {

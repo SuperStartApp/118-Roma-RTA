@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useRef } from "react";
 import { supabase } from "@/app/lib/supabase";
 import ErroreCaricamento from "@/components/ErroreCaricamento";
+import TempiServizio from "@/components/TempiServizio";
 import Link from "next/link";
 import { 
   Calendar, 
@@ -18,6 +19,7 @@ interface CorsaOggi {
   assegnazioni: { autisti: { nome: string; cognome: string } | null }[];
   id: string;
   ora_appuntamento: string;
+  ore_incluse: number | string | null;
   ora_inizio_effettiva: string | null;
   ora_fine_effettiva: string | null;
   pazienti: { nome: string; cognome: string } | null;
@@ -51,27 +53,31 @@ export default function AgendaGiornaliera() {
     const dataIso = `${year}-${month}-${day}`;
 
     dataOggiIso.current = dataIso;
-    fetchCorseOggi(dataIso);
+    void fetchCorseOggi(dataIso);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void fetchCorseOggi(dataIso, false);
+    }, 30_000);
+    return () => window.clearInterval(timer);
   }, []);
 
-  async function fetchCorseOggi(dataOggiIso: string) {
-    setLoading(true);
-    setErroreCaricamento(null);
+  async function fetchCorseOggi(dataOggiIso: string, iniziale = true) {
+    if (iniziale) setLoading(true);
     try {
       const { data, error } = await supabase
         .from("prenotazioni")
         .select(`*, pazienti(nome, cognome), assegnazioni:roma_rta_prenotazioni_autisti(autisti(nome,cognome))`)
-        .eq("data_appuntamento", dataOggiIso)
+        .or(`data_appuntamento.eq.${dataOggiIso},and(ora_inizio_effettiva.not.is.null,ora_fine_effettiva.is.null)`)
         .is("annullata_il", null)
         .order("ora_appuntamento", { ascending: true });
 
       if (error) throw error;
+      setErroreCaricamento(null);
       setCorse((data || []) as unknown as CorsaOggi[]);
     } catch (error: any) {
       console.error("Errore agenda:", error);
-      setErroreCaricamento("Impossibile caricare l’agenda. Verifica la connessione e riprova.");
+      if (iniziale) setErroreCaricamento("Impossibile caricare l’agenda. Verifica la connessione e riprova.");
     } finally {
-      setLoading(false);
+      if (iniziale) setLoading(false);
     }
   }
 
@@ -103,7 +109,7 @@ export default function AgendaGiornaliera() {
           
           <div className="flex items-center gap-2">
             <span className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white border border-slate-200 text-slate-700 shadow-sm">
-              <span className="text-blue-600 font-extrabold">{corse.length}</span> {corse.length === 1 ? "servizio" : "servizi"} in programma
+              <span className="text-blue-600 font-extrabold">{corse.length}</span> {corse.length === 1 ? "servizio" : "servizi"} in agenda
             </span>
           </div>
         </div>
@@ -170,6 +176,7 @@ export default function AgendaGiornaliera() {
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wide ${badgeStyle}`}>
                             {statoTesto}
                           </span>
+                          <TempiServizio corsa={corsa} soloExtra />
                         </div>
 
                         <p className="text-xs text-slate-600">Autisti: {corsa.assegnazioni.flatMap(({ autisti }) => autisti ? [autisti.nome + " " + autisti.cognome] : []).join(", ") || "Da assegnare"}</p>

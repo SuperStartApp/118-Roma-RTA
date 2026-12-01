@@ -1,18 +1,17 @@
 "use client";
 
-import { formattaNumero } from "@/app/lib/formatta-numero";
+import TempiServizio from "@/components/TempiServizio";
+import type { TempiPrenotazione } from "@/app/lib/tempi-servizio";
 
 import React, { useEffect, useState } from "react";
 
 
-import { associazione } from "@/app/lib/associazione";
 import { useRouter } from "next/navigation";
 import { 
   Play, 
   CheckCircle2, 
   LogOut, 
   MapPin, 
-  Clock, 
   AlertCircle, 
   Navigation, 
   Loader2,
@@ -25,8 +24,22 @@ import {
   RotateCcw
 } from "lucide-react";
 
+type Luogo = "partenza" | "arrivo";
+type CorsaAutista = TempiPrenotazione
+  & Record<`${Luogo}_${"via" | "civico" | "citta" | "piano" | "interno" | "dettagli_ospedale"}`, string | null>
+  & Record<`${Luogo}_ascensore`, boolean | null>
+  & {
+    id: string;
+    data_appuntamento: string;
+    ora_appuntamento: string | null;
+    serve_ossigeno: boolean | null;
+    serve_medico: boolean | null;
+    note: string | null;
+    pazienti: { nome: string; cognome: string; telefono: string | null; peso_approssimativo: string | null } | null;
+  };
+
 export default function AutistaDashboard() {
-  const [corse, setCorse] = useState<any[]>([]);
+  const [corse, setCorse] = useState<CorsaAutista[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [nomeAutista, setNomeAutista] = useState("");
@@ -66,19 +79,25 @@ export default function AutistaDashboard() {
   async function registraOra(id:string,tipo:"inizio"|"fine"){
     setActionLoading(id);try{
       const r=await fetch("/api/autista/registra-ora",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,tipo})});
-      const j=await r.json();if(!r.ok)throw new Error(j.errore||"Operazione non riuscita");await carica();
+      const j=await r.json();if(!r.ok)throw new Error(j.errore||"Operazione non riuscita");
+      await carica();
+      if (tipo === "fine") {
+        setTabAttivo("storico");
+        setFiltroDataSpecifica("");
+      }
     }catch(e){await carica();alert("Errore registrazione: "+(e instanceof Error?e.message:"Riprova"));}finally{setActionLoading(null);}
   }
   async function logout(){if(!confirm("Vuoi uscire dal turno?"))return;await fetch("/api/autista/logout",{method:"POST"});router.replace("/autista");router.refresh();}
 
-  const apriNavigatore = (via?: string, civico?: string, citta?: string) => {
+  const apriNavigatore = (via: string | null, civico: string | null, citta: string | null) => {
     if (!via && !citta) return;
-    const query = encodeURIComponent(`${via || ""} ${civico || ""}, ${citta || ""}`.trim());
+    const indirizzo = [via, civico].filter(Boolean).join(" ");
+    const query = encodeURIComponent([indirizzo, citta].filter(Boolean).join(", "));
     window.open(`https://www.google.com/maps/search/?api=1&query=${query}`, "_blank");
   };
 
   // 1. MESSAGGIO RAPIDO DI ARRIVO
-  const inviaWhatsAppArrivo = (corsa: any) => {
+  const inviaWhatsAppArrivo = (corsa: CorsaAutista) => {
     if (!corsa?.pazienti?.telefono) {
       alert("Nessun recapito telefonico memorizzato per questo paziente.");
       return;
@@ -92,9 +111,9 @@ export default function AutistaDashboard() {
   // Emissione e condivisione tessera sospese finché non è disponibile una API dedicata autorizzata.
 
   // DIVISIONE IN CATEGORIE (OGGI, FUTURE, STORICO)
-  const corseOggi = today ? corse.filter(c => c.data_appuntamento === today && !c.ora_fine_effettiva) : [];
-  const corseFuture = today ? corse.filter(c => c.data_appuntamento > today) : [];
-  const corseStorico = today ? corse.filter(c => Boolean(c.ora_fine_effettiva) || c.data_appuntamento < today) : [];
+  const corseOggi = today ? corse.filter(c => !c.ora_fine_effettiva && (c.data_appuntamento === today || c.ora_inizio_effettiva)) : [];
+  const corseFuture = today ? corse.filter(c => c.data_appuntamento > today && !c.ora_inizio_effettiva && !c.ora_fine_effettiva) : [];
+  const corseStorico = today ? corse.filter(c => Boolean(c.ora_fine_effettiva) || (c.data_appuntamento < today && !c.ora_inizio_effettiva)) : [];
 
   // APPLICAZIONE FILTRO ATTIVO
   let corseVisualizzate = [];
@@ -272,7 +291,6 @@ export default function AutistaDashboard() {
               const haFinito = Boolean(corsa.ora_fine_effettiva);
               const isInCorso = haIniziato && !haFinito;
               const isWorking = actionLoading === corsa.id;
-              const haTessera = corsa.pazienti?.numero_tessera;
 
               return (
                 <div
@@ -310,12 +328,6 @@ export default function AutistaDashboard() {
                         <span>{corsa.pazienti ? `${corsa.pazienti.nome} ${corsa.pazienti.cognome}` : "Paziente non specificato"}</span>
                       </div>
 
-                      {haTessera && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md mt-1">
-                          <ShieldCheck size={11} className="text-amber-600" />
-                          SOCIO N° #{formattaNumero(corsa.pazienti.numero_tessera)}/{corsa.pazienti.anno_tessera || ""}
-                        </span>
-                      )}
                     </div>
 
                     <div className="text-right text-xs font-semibold text-slate-500">
@@ -323,112 +335,69 @@ export default function AutistaDashboard() {
                     </div>
                   </div>
 
-                  {/* BADGE DI TRASPORTO (OSSIGENO, MEDICO) */}
-                  <div className="flex flex-wrap gap-1.5 text-xs">
-                    {corsa.serve_ossigeno && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-cyan-50 text-cyan-800 border border-cyan-200 text-[11px]">
-                        <Wind size={13} /> Serve Ossigeno
-                      </span>
-                    )}
-                    {corsa.serve_medico && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-purple-50 text-purple-800 border border-purple-200 text-[11px]">
-                        <Stethoscope size={13} /> Medico Necessario
-                      </span>
-                    )}
+                  <TempiServizio corsa={corsa} />
+
+                  <div className="space-y-2 text-sm text-slate-700">
+                    {(["partenza", "arrivo"] as const).map((luogo) => {
+                      const via = corsa[`${luogo}_via`];
+                      const civico = corsa[`${luogo}_civico`];
+                      const citta = corsa[`${luogo}_citta`];
+                      const piano = corsa[`${luogo}_piano`];
+                      const interno = corsa[`${luogo}_interno`];
+                      const ascensore = corsa[`${luogo}_ascensore`];
+                      const struttura = corsa[`${luogo}_dettagli_ospedale`];
+                      const accesso = [
+                        piano && `Piano ${piano}`,
+                        interno && `Interno / scala ${interno}`,
+                        ascensore === true && "Ascensore presente",
+                        ascensore === false && "Ascensore assente",
+                      ].filter(Boolean).join(" | ");
+
+                      return (
+                        <section key={luogo} className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <MapPin size={16} className="mt-0.5 shrink-0 text-blue-600" />
+                          <div className="min-w-0 flex-1 wrap-break-word">
+                            <h2 className="text-xs font-bold uppercase text-blue-800">{luogo === "partenza" ? "Ritiro" : "Destinazione"}</h2>
+                            <p className="font-bold text-slate-900">
+                              {[[via, civico].filter(Boolean).join(" "), citta].filter(Boolean).join(", ") || "Indirizzo non inserito"}
+                            </p>
+                            {struttura && <p className="whitespace-pre-wrap">{struttura}</p>}
+                            {accesso && <p className="mt-1 text-xs">{accesso}</p>}
+                          </div>
+                          {(via || citta) && (
+                            <button onClick={() => apriNavigatore(via, civico, citta)}
+                              className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl bg-blue-100 px-2 text-xs font-bold text-blue-800"
+                              aria-label={luogo === "partenza" ? "Apri ritiro in Google Maps" : "Apri destinazione in Google Maps"}>
+                              <Navigation size={15} /> Maps
+                            </button>
+                          )}
+                        </section>
+                      );
+                    })}
                   </div>
 
-                  {/* CLINICO E NOTE */}
-                  {(corsa.pazienti?.patologia || corsa.note) && (
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-xs space-y-1">
-                      {corsa.pazienti?.patologia && (
-                        <div className="text-slate-700">
-                          <span className="font-bold text-slate-900">Patologia: </span>
-                          {corsa.pazienti.patologia}
-                        </div>
-                      )}
-                      {corsa.note && (
-                        <div className="text-slate-700">
-                          <span className="font-bold text-slate-900">Note: </span>
-                          {corsa.note}
-                        </div>
-                      )}
-                    </div>
+                  {(corsa.serve_ossigeno || corsa.serve_medico || corsa.pazienti?.peso_approssimativo || corsa.note?.trim()) && (
+                    <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                      <h2 className="text-xs font-bold uppercase text-slate-900">Trasporto e indicazioni della centrale</h2>
+                      <div className="flex flex-wrap gap-2 text-xs">
+                        {corsa.serve_ossigeno && <span className="inline-flex items-center gap-1 font-bold text-cyan-800"><Wind size={14} /> Ossigeno necessario</span>}
+                        {corsa.serve_medico && <span className="inline-flex items-center gap-1 font-bold text-purple-800"><Stethoscope size={14} /> Medico necessario</span>}
+                        {corsa.pazienti?.peso_approssimativo && <span>Peso indicativo ? {corsa.pazienti.peso_approssimativo}</span>}
+                      </div>
+                      {corsa.note?.trim() && <p className="whitespace-pre-wrap wrap-break-word">{corsa.note}</p>}
+                    </section>
                   )}
 
-                  {/* ITINERARIO E NAVIGAZIONE 1-TAP GOOGLE MAPS */}
-                  <div className="space-y-2 text-xs text-slate-700">
-                    {/* Partenza */}
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <div className="flex items-start gap-2">
-                        <MapPin size={16} className="text-blue-600 mt-0.5 shrink-0" />
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-bold uppercase text-blue-700">Ritiro</span>
-                            <span className="text-[10px] text-slate-400">
-                              {corsa.partenza_piano ? `P.${corsa.partenza_piano}` : "P.Terra"} {corsa.partenza_ascensore ? "• Ascensore" : "• No Ascensore"}
-                            </span>
-                          </div>
-                          <span className="font-bold text-slate-900 block text-xs">
-                            {corsa.partenza_via ? `${corsa.partenza_via}, ${corsa.partenza_civico || ""}` : "Indirizzo non inserito"}
-                          </span>
-                          <span className="text-slate-500 block text-[11px]">{corsa.partenza_citta}</span>
-                          {corsa.partenza_dettagli_ospedale && (
-                            <span className="text-[10px] font-semibold text-blue-800 block mt-0.5">
-                              {corsa.partenza_dettagli_ospedale}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => apriNavigatore(corsa.partenza_via, corsa.partenza_civico, corsa.partenza_citta)}
-                        className="p-2.5 text-blue-700 bg-blue-100/80 hover:bg-blue-200 rounded-xl shrink-0 transition flex items-center gap-1 font-bold text-xs"
-                        title="Avvia Google Maps"
-                      >
-                        <Navigation size={15} /> Maps
-                      </button>
-                    </div>
-
-                    {/* Arrivo */}
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                      <div className="flex items-start gap-2">
-                        <MapPin size={16} className="text-emerald-600 mt-0.5 shrink-0" />
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-bold uppercase text-emerald-700">Destinazione</span>
-                            <span className="text-[10px] text-slate-400">
-                              {corsa.arrivo_piano ? `P.${corsa.arrivo_piano}` : "P.Terra"} {corsa.arrivo_ascensore ? "• Ascensore" : "• No Ascensore"}
-                            </span>
-                          </div>
-                          <span className="font-bold text-slate-900 block text-xs">
-                            {corsa.arrivo_via ? `${corsa.arrivo_via}, ${corsa.arrivo_civico || ""}` : "Indirizzo non inserito"}
-                          </span>
-                          <span className="text-slate-500 block text-[11px]">{corsa.arrivo_citta}</span>
-                          {corsa.arrivo_dettagli_ospedale && (
-                            <span className="text-[10px] font-semibold text-emerald-800 block mt-0.5">
-                              {corsa.arrivo_dettagli_ospedale}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => apriNavigatore(corsa.arrivo_via, corsa.arrivo_civico, corsa.arrivo_citta)}
-                        className="p-2.5 text-emerald-700 bg-emerald-100/80 hover:bg-emerald-200 rounded-xl shrink-0 transition flex items-center gap-1 font-bold text-xs"
-                        title="Avvia Google Maps"
-                      >
-                        <Navigation size={15} /> Maps
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* CONTATTO RAPIDO PAZIENTE + INVIA TESSERA SEPARATA */}
+                  {/* CONTATTO OPERATIVO */}
                   {corsa.pazienti?.telefono && (
-                    <div className="space-y-2 pt-1">
-                      <div className="grid grid-cols-2 gap-2">
+                    <section className="space-y-2 pt-1">
+                      <h2 className="text-xs font-bold uppercase text-slate-900">Recapito operativo</h2>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <a
                           href={`tel:${corsa.pazienti.telefono}`}
                           className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition"
                         >
-                          <Phone size={14} className="text-blue-600" /> Chiama
+                          <Phone size={14} className="text-blue-600" /> Chiama {corsa.pazienti.telefono}
                         </a>
                         <button
                           onClick={() => inviaWhatsAppArrivo(corsa)}
@@ -446,7 +415,7 @@ export default function AutistaDashboard() {
                         <ShieldCheck size={16} /> 
                         <span>Emissione tessera: contatta la centrale</span>
                       </button>
-                    </div>
+                    </section>
                   )}
 
                   {/* PULSANTI OPERATIVI INIZIO / FINE */}

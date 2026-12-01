@@ -1,0 +1,21 @@
+import { formattaImporto } from "./stato-prenotazione";
+import { valorePositivo } from "./tempi-servizio";
+
+export function condizioniWhatsApp(corsa: {
+  costo?: number | string | null;
+  ore_incluse?: number | string | null;
+  costo_ora_supplementare?: number | string | null;
+}) {
+  const righe: string[] = [];
+  if (valorePositivo(corsa.costo) && corsa.costo != null) {
+    righe.push(`💶 *Importo concordato:* ${formattaImporto(corsa.costo)}`);
+  }
+  if (valorePositivo(corsa.ore_incluse)) {
+    const ore = new Intl.NumberFormat("it-IT", { maximumFractionDigits: 20 }).format(Number(corsa.ore_incluse));
+    righe.push(`*Durata inclusa:* ${ore} h`);
+  }
+  if (valorePositivo(corsa.costo_ora_supplementare) && corsa.costo_ora_supplementare != null) {
+    righe.push(`*Costo per ogni ora aggiuntiva:* ${formattaImporto(corsa.costo_ora_supplementare)}`);
+  }
+  return righe.join("\n");
+}

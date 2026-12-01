@@ -1,5 +1,7 @@
 "use client";
 
+import { condizioniWhatsApp } from "@/app/lib/condizioni-whatsapp";
+
 import AutistiAggiuntivi from "@/components/AutistiAggiuntivi";
 import { formattaNumero } from "@/app/lib/formatta-numero";
 
@@ -259,7 +261,7 @@ Le confermiamo la prenotazione del servizio:
 
 📍 *Partenza:* ${formData.partenza_via} ${formData.partenza_civico || ""}, ${formData.partenza_citta}
 🏥 *Destinazione:* ${formData.arrivo_via} ${formData.arrivo_civico || ""}, ${formData.arrivo_citta}
-${formData.costo ? `💶 *Importo concordato:* ${formData.costo} €` : ""}
+${condizioniWhatsApp(formData)}
 
 _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazioni può rispondere direttamente a questo messaggio._`;
 
@@ -789,7 +791,7 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
                   rows={2}
                   value={formData.note}
                   onChange={handleChange}
-                  placeholder="Istruzioni cancello, presenza accompagnatore, bagagli..."
+                  placeholder="Accesso al cancello, accompagnatore, ausili o condizioni rilevanti per questo trasporto..."
                   className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:ring-2 focus:ring-blue-600 outline-none transition resize-none"
                 />
               </details>
@@ -945,16 +947,57 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
                   </div>
 
                   <details className="sm:col-span-2 rounded-lg border border-slate-200 p-3">
-                    <summary className="mb-3 cursor-pointer text-sm font-semibold text-slate-700">Dettagli della destinazione</summary>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">Se Ospedale / Struttura</label>
-                    <input
-                      type="text"
-                      name="arrivo_dettagli_ospedale"
-                      value={formData.arrivo_dettagli_ospedale}
-                      onChange={handleChange}
-                      placeholder="Es. Policlinico Casilino, Ambulatorio 3"
-                      className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:ring-2 focus:ring-blue-600 outline-none transition"
-                    />
+                    <summary className="cursor-pointer text-sm font-semibold text-slate-700">Accesso e dettagli della destinazione</summary>
+                    <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Piano</label>
+                        <input
+                          type="text"
+                          name="arrivo_piano"
+                          value={formData.arrivo_piano}
+                          onChange={handleChange}
+                          placeholder="Es. 2°"
+                          className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:ring-2 focus:ring-blue-600 outline-none transition"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Interno / Scala</label>
+                        <input
+                          type="text"
+                          name="arrivo_interno"
+                          value={formData.arrivo_interno}
+                          onChange={handleChange}
+                          placeholder="Es. Scala A"
+                          className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:ring-2 focus:ring-blue-600 outline-none transition"
+                        />
+                      </div>
+
+                      <div className="flex items-center pt-5">
+                        <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700">
+                          <input
+                            type="checkbox"
+                            name="arrivo_ascensore"
+                            checked={formData.arrivo_ascensore}
+                            onChange={handleChange}
+                            className="w-4 h-4 text-blue-600 rounded"
+                          />
+                          <span>Ascensore Presente</span>
+                        </label>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Se Ospedale / Struttura</label>
+                        <input
+                          type="text"
+                          name="arrivo_dettagli_ospedale"
+                          value={formData.arrivo_dettagli_ospedale}
+                          onChange={handleChange}
+                          placeholder="Es. Policlinico Casilino, Reparto Dialisi, Padiglione A"
+                          className="w-full text-sm bg-slate-50 border border-slate-200 rounded-lg p-2.5 focus:bg-white focus:ring-2 focus:ring-blue-600 outline-none transition"
+                        />
+                      </div>
+                    </div>
                   </details>
                 </div>
               </div>

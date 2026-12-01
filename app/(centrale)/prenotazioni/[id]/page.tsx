@@ -1,5 +1,8 @@
 "use client";
 
+import { condizioniWhatsApp } from "@/app/lib/condizioni-whatsapp";
+import TempiServizio from "@/components/TempiServizio";
+
 import { formattaNumero } from "@/app/lib/formatta-numero";
 
 import React, { useEffect, useState, Suspense } from "react";
@@ -39,10 +42,12 @@ function CorsaDetailContent() {
   const [tentativo, setTentativo] = useState(0);
 
   useEffect(() => {
-    async function fetchDettagli() {
+    async function fetchDettagli(iniziale = true) {
       if (!params || !params.id) return;
-      setLoading(true);
-      setErroreCaricamento(null);
+      if (iniziale) {
+        setLoading(true);
+        setErroreCaricamento(null);
+      }
       try {
         const { data, error } = await supabase
           .from("prenotazioni")
@@ -61,24 +66,17 @@ function CorsaDetailContent() {
         });
       } catch (error: any) {
         console.error("Errore caricamento dettagli:", error.message);
-        setErroreCaricamento("Impossibile leggere la scheda della corsa. Verifica il collegamento e riprova.");
+        if (iniziale) setErroreCaricamento("Impossibile leggere la scheda della corsa. Verifica il collegamento e riprova.");
       } finally {
-        setLoading(false);
+        if (iniziale) setLoading(false);
       }
     }
-    fetchDettagli();
+    void fetchDettagli();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void fetchDettagli(false);
+    }, 30_000);
+    return () => window.clearInterval(timer);
   }, [params, tentativo]);
-
-  const calcolaDurata = () => {
-    if (!corsa?.ora_inizio_effettiva || !corsa?.ora_fine_effettiva) return null;
-    const inizio = new Date(corsa.ora_inizio_effettiva);
-    const fine = new Date(corsa.ora_fine_effettiva);
-    const diffMs = fine.getTime() - inizio.getTime();
-    if (diffMs < 0) return "--";
-    const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
-    const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-    return `${diffHrs}h ${diffMins}m`;
-  };
 
   // APRI NAVIGATORE IN 1 TAP (Google Maps)
   const apriNavigatore = (via?: string, civico?: string, citta?: string) => {
@@ -101,13 +99,14 @@ function CorsaDetailContent() {
       ? `\n💳 *Tessera Socio Sostenitore:* N° ${formattaNumero(corsa.pazienti.numero_tessera)}/${corsa.pazienti.anno_tessera || new Date().getFullYear()}\n`
       : "";
 
+    const condizioni = condizioniWhatsApp(corsa);
     const messaggio = 
       `🚑 *Riepilogo Servizio Trasporto Sanitario*\n\n` +
       `Gentile *${corsa.pazienti.nome} ${corsa.pazienti.cognome}*,${testoTessera}\n` +
       `Le confermiamo il servizio per il giorno *${corsa.data_appuntamento ? new Date(corsa.data_appuntamento).toLocaleDateString("it-IT") : ""}* alle ore *${corsa.ora_appuntamento || ""}*.\n\n` +
       `📍 *Ritiro:* ${corsa.partenza_via || ""} ${corsa.partenza_civico || ""}, ${corsa.partenza_citta || ""}\n` +
       `🏥 *Destinazione:* ${corsa.arrivo_via || ""} ${corsa.arrivo_civico || ""}, ${corsa.arrivo_citta || ""}\n` +
-      (corsa.costo ? `💶 *Importo concordato:* ${corsa.costo} €\n` : "") +
+      (condizioni ? condizioni + "\n" : "") +
       `\nGrazie per la fiducia! Per qualsiasi informazione restiamo a completa disposizione.`;
 
     window.open(`https://wa.me/${numeroWhatsapp}?text=${encodeURIComponent(messaggio)}`, "_blank");
@@ -350,10 +349,10 @@ function CorsaDetailContent() {
             <span>Riepilogo Tariffa ed Esecuzione</span>
           </div>
 
+          <TempiServizio corsa={corsa} />
           <div className="grid grid-cols-2 gap-3 text-center">
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-              <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Durata Effettiva</span>
-              <p className="text-base font-bold text-slate-800 mt-0.5">{calcolaDurata() || "In attesa"}</p>
+              <span className="text-xs font-bold text-slate-600">Registrazione servizio</span>
               {corsa.inizio_da && <p className="text-xs text-slate-600">Inizio: {corsa.inizio_da.nome} {corsa.inizio_da.cognome}</p>}
               {corsa.fine_da && <p className="text-xs text-slate-600">Fine: {corsa.fine_da.nome} {corsa.fine_da.cognome}</p>}
             </div>
