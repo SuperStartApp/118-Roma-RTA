@@ -265,6 +265,31 @@ test("WhatsApp: mostra solo importi e durate valorizzati e validi", () => {
   assert.doesNotMatch(condizioniWhatsApp({ costo: 70, costo_ora_supplementare: 30, ore_incluse: 0 }), /aggiuntiva|gratuiti/);
 });
 
+test("WhatsApp: conferma e reinvio usano solo il metodo concordato", () => {
+  const testoAtteso = "Modalità di pagamento concordata: Carta";
+  const dati = { nome: "Mario", cognome: "Rossi", telefono: "3331234567", costo: 90 };
+  const conferma = (metodo) => functionFromPage("app/(centrale)/prenotazione/page.tsx", "generaMessaggioWhatsApp", {
+    condizioniWhatsApp, formData: { ...dati, metodo_pagamento: metodo },
+  })();
+  const reinvio = (metodo) => {
+    let url;
+    functionFromPage("app/(centrale)/prenotazioni/[id]/page.tsx", "inviaWhatsApp", {
+      condizioniWhatsApp, window: { open: (link) => { url = link; } },
+      corsa: { costo: dati.costo, pazienti: dati, metodo_pagamento: metodo, incasso: { metodo: "Contanti" } },
+    })();
+    return url;
+  };
+  for (const flusso of [conferma, reinvio]) {
+    const testo = (metodo) => new URL(flusso(metodo)).searchParams.get("text");
+    const precedente = testo(null);
+    assert.doesNotMatch(precedente, /Modalità di pagamento concordata|Contanti/);
+    assert.equal(testo("   "), precedente);
+    assert.equal(testo(" Carta ").replace("\n" + testoAtteso, ""), precedente);
+    assert.match(testo(" Carta "), /Modalità di pagamento concordata: Carta/);
+    assert.doesNotMatch(testo("Carta"), /Contanti/);
+  }
+});
+
 test("Supplemento: 15/16/60/61 minuti rispettano le ore extra iniziate", () => {
   const inizio = Date.parse("2026-11-08T10:00:00Z");
   const corsa = { costo: "120.10", costo_ora_supplementare: "30.20", ore_incluse: 3,

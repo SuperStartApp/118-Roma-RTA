@@ -6,6 +6,7 @@ export function condizioniWhatsApp(corsa: {
   costo?: number | string | null;
   ore_incluse?: number | string | null;
   costo_ora_supplementare?: number | string | null;
+  metodo_pagamento?: string | null;
 }) {
   const righe: string[] = [];
   if (valorePositivo(corsa.costo) && corsa.costo != null) {
@@ -19,5 +20,7 @@ export function condizioniWhatsApp(corsa: {
     righe.push(`*Costo per ogni ora aggiuntiva:* ${formattaImporto(corsa.costo_ora_supplementare)}`);
     righe.push(`I primi ${TOLLERANZA_EXTRA_MINUTI} minuti oltre la durata inclusa sono gratuiti. Superata la tolleranza, si addebita per intero ogni ora extra iniziata, inclusa la prima.`);
   }
+  const metodo = corsa.metodo_pagamento?.trim();
+  if (metodo) righe.push(`Modalità di pagamento concordata: ${metodo}`);
   return righe.join("\n");
 }

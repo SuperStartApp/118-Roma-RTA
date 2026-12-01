@@ -8,6 +8,7 @@ Il rilascio operativo di dicembre 2026 comprende la conferma WhatsApp con condiz
 
 ### Servizio e incasso
 
+- La conferma WhatsApp iniziale e il reinvio dalla scheda riportano la modalità di pagamento prevista dalla prenotazione quando è valorizzata. Il metodo usato per l’incasso resta nel riepilogo dell’incasso.
 - Il tempo di servizio deriva dalle marcature della prenotazione, condivise fra gli autisti assegnati. I primi 15 minuti oltre la durata inclusa sono gratuiti. Oltre la soglia si addebita ogni ora extra iniziata a partire dalla prima, secondo la tariffa concordata.
 - La conferma dell’incasso richiede un’azione esplicita e può avvenire dopo la chiusura. Le RPC di autista e centrale usano la stessa transazione con blocco della prenotazione. Il totale indicato dal client serve a confermare il valore mostrato e viene confrontato con quello ricalcolato nel database.
 - `roma_rta_incassi` conserva supplemento, totale effettivo, metodo, autore e data. L’importo concordato resta in `prenotazioni.costo`. Le nuove ricevute usano il totale registrato e i documenti già emessi sono conservati. La centrale segnala eventuali supplementi residui sulle corse già incassate o documentate.
