@@ -1,8 +1,15 @@
+import type { IncassoRegistrato } from "./incassi";
+
 export interface DatiEconomiciPrenotazione {
   costo: number | string | null;
   pagato: boolean;
   annullata_il: string | null;
   rimborso_effettuato_il: string | null;
+  incasso?: IncassoRegistrato | null;
+}
+
+export function importoRegistrato(p: Pick<DatiEconomiciPrenotazione, "costo" | "incasso">) {
+  return p.incasso?.totale ?? p.costo;
 }
 
 export function statoPrenotazione(p: DatiEconomiciPrenotazione) {
@@ -29,7 +36,8 @@ export function riepilogoEconomico(prenotazioni: DatiEconomiciPrenotazione[]) {
   const totali = { valoreAttive: 0, daIncassare: 0, incassiRegistrati: 0, rimborsiPendenti: 0, rimborsiEffettuati: 0 };
   for (const p of prenotazioni) {
     // Somme in centesimi: nessun calcolo di tariffe o ore effettive.
-    const centesimi = costoValido(p.costo) ? Math.round(Number(p.costo) * 100) : 0;
+    const importo = importoRegistrato(p);
+    const centesimi = costoValido(importo) ? Math.round(Number(importo) * 100) : 0;
     if (!p.annullata_il) {
       totali.valoreAttive += centesimi;
       if (p.pagato === false) totali.daIncassare += centesimi;

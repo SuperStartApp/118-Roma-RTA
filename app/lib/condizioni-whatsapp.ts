@@ -1,5 +1,6 @@
 import { formattaImporto } from "./stato-prenotazione";
 import { valorePositivo } from "./tempi-servizio";
+import { TOLLERANZA_EXTRA_MINUTI } from "./economia-servizio";
 
 export function condizioniWhatsApp(corsa: {
   costo?: number | string | null;
@@ -14,8 +15,9 @@ export function condizioniWhatsApp(corsa: {
     const ore = new Intl.NumberFormat("it-IT", { maximumFractionDigits: 20 }).format(Number(corsa.ore_incluse));
     righe.push(`*Durata inclusa:* ${ore} h`);
   }
-  if (valorePositivo(corsa.costo_ora_supplementare) && corsa.costo_ora_supplementare != null) {
+  if (valorePositivo(corsa.ore_incluse) && valorePositivo(corsa.costo_ora_supplementare) && corsa.costo_ora_supplementare != null) {
     righe.push(`*Costo per ogni ora aggiuntiva:* ${formattaImporto(corsa.costo_ora_supplementare)}`);
+    righe.push(`I primi ${TOLLERANZA_EXTRA_MINUTI} minuti oltre la durata inclusa sono gratuiti. Superata la tolleranza, si addebita per intero ogni ora extra iniziata, inclusa la prima.`);
   }
   return righe.join("\n");
 }

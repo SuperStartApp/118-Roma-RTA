@@ -4,7 +4,8 @@ import React, { useEffect, useState } from "react";
 import { supabase } from "@/app/lib/supabase";
 import ErroreCaricamento from "@/components/ErroreCaricamento";
 import { associazione } from "@/app/lib/associazione";
-import { statoPrenotazione, rimborsoPendente, riepilogoEconomico, formattaImporto, costoValido } from "@/app/lib/stato-prenotazione";
+import { leggiConIncasso } from "@/app/lib/incassi";
+import { statoPrenotazione, rimborsoPendente, riepilogoEconomico, formattaImporto, costoValido, importoRegistrato } from "@/app/lib/stato-prenotazione";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable"; // <--- Import corretto per Next.js / Turbopack
@@ -37,15 +38,17 @@ export default function ReportPage() {
     setLoading(true);
     setErroreCaricamento(null);
     try {
-      let query = supabase
+      const { data: result, error } = await leggiConIncasso((includiIncasso) => {
+        let query = supabase
         .from("prenotazioni")
-        .select(`*, pazienti(nome, cognome), assegnazioni:roma_rta_prenotazioni_autisti(autisti(nome,cognome))`)
+        .select(`*, pazienti(nome, cognome), assegnazioni:roma_rta_prenotazioni_autisti(autisti(nome,cognome))${includiIncasso ? ", incasso:roma_rta_incassi(totale,supplemento,metodo)" : ""}` as string)
         .order("data_appuntamento", { ascending: false });
 
-      if (dateFilters.startDate) query = query.gte("data_appuntamento", dateFilters.startDate);
-      if (dateFilters.endDate) query = query.lte("data_appuntamento", dateFilters.endDate);
+        if (dateFilters.startDate) query = query.gte("data_appuntamento", dateFilters.startDate);
+        if (dateFilters.endDate) query = query.lte("data_appuntamento", dateFilters.endDate);
 
-      const { data: result, error } = await query;
+        return query;
+      });
       if (error) throw error;
       setData(result || []);
     } catch (err) {
@@ -82,13 +85,15 @@ export default function ReportPage() {
       Paziente: `${item.pazienti?.nome || ""} ${item.pazienti?.cognome || ""}`.trim(),
       Autista: nomiEquipaggio(item.assegnazioni) || "Non assegnato",
       Costo_Euro: item.costo || 0,
+      Supplemento_Incassato_Euro: item.incasso?.supplemento ?? 0,
+      Totale_Incassato_Euro: item.pagato ? importoRegistrato(item) : 0,
       Incasso_Originale: item.pagato ? "Incassato" : "Non incassato",
       Stato_Prenotazione: statoPrenotazione(item),
       Annullata_Il: item.annullata_il || "",
       Rimborso_Effettuato_Il: item.rimborso_effettuato_il || "",
-      Rimborso_Pendente_Euro: rimborsoPendente(item) ? item.costo : 0,
-      Rimborso_Effettuato_Euro: item.annullata_il && item.pagato && item.rimborso_effettuato_il ? item.costo : 0,
-      Metodo: item.metodo_pagamento || "N/D",
+      Rimborso_Pendente_Euro: rimborsoPendente(item) ? importoRegistrato(item) : 0,
+      Rimborso_Effettuato_Euro: item.annullata_il && item.pagato && item.rimborso_effettuato_il ? importoRegistrato(item) : 0,
+      Metodo: (item.incasso?.metodo ?? item.metodo_pagamento) || "N/D",
       Stato: item.annullata_il ? "Annullata" : !item.ora_inizio_effettiva
         ? "In Attesa"
         : !item.ora_fine_effettiva
@@ -135,7 +140,7 @@ export default function ReportPage() {
       nomiEquipaggio(item.assegnazioni) || "Non assegnato",
       item.annullata_il ? statoPrenotazione(item) : `${statoPrenotazione(item)}\n${!item.ora_inizio_effettiva ? "In attesa" : !item.ora_fine_effettiva ? "In corso" : "Completata"}`,
       formattaImporto(item.costo),
-      item.annullata_il && item.pagato ? `${formattaImporto(item.costo)} ${item.rimborso_effettuato_il ? "effettuato" : "da effettuare"}` : "Non previsto",
+      item.annullata_il && item.pagato ? `${formattaImporto(importoRegistrato(item))} ${item.rimborso_effettuato_il ? "effettuato" : "da effettuare"}` : "Non previsto",
     ]);
 
     // Chiamata standard diretta della funzione
@@ -203,15 +208,17 @@ export default function ReportPage() {
 
     scriviTesto("RIEPILOGO ECONOMICO", 10, true);
     scriviTesto(`Costo originale del servizio: ${formattaImporto(item.costo)}`, 12, true);
+    if (item.incasso) scriviTesto(`Totale incassato: ${formattaImporto(item.incasso.totale)}`, 9);
     scriviTesto(`Stato prenotazione: ${statoPrenotazione(item)}`, 9);
     scriviTesto(`Incasso originale: ${item.pagato ? "RICEVUTO" : "NON RICEVUTO"}`, 9);
     if (item.annullata_il) {
       scriviTesto(`Annullata il: ${new Date(item.annullata_il).toLocaleString("it-IT")}`, 9);
-      if (item.pagato) scriviTesto(`Rimborso integrale: ${formattaImporto(item.costo)} - ${item.rimborso_effettuato_il ? "effettuato" : "da effettuare"}`, 9);
+      if (item.pagato) scriviTesto(`Rimborso integrale: ${formattaImporto(importoRegistrato(item))} - ${item.rimborso_effettuato_il ? "effettuato" : "da effettuare"}`, 9);
       if (item.rimborso_effettuato_il) scriviTesto(`Denaro restituito il: ${new Date(item.rimborso_effettuato_il).toLocaleString("it-IT")}`, 9);
     }
-    if (item.metodo_pagamento) {
-      scriviTesto(`Metodo di pagamento: ${item.metodo_pagamento}`, 9);
+    const metodo = item.incasso?.metodo ?? item.metodo_pagamento;
+    if (metodo) {
+      scriviTesto(`Metodo di pagamento: ${metodo}`, 9);
     }
     if (item.ore_incluse !== null && item.ore_incluse !== undefined && item.ore_incluse !== "") {
       scriviTesto(`Ore incluse: ${item.ore_incluse}`, 9);
@@ -343,7 +350,7 @@ export default function ReportPage() {
                         {item.pazienti?.nome} {item.pazienti?.cognome}
                       </h2>
                     </div>
-                    <span className="font-black text-slate-900 text-base">{formattaImporto(item.costo)}</span>
+                    <span className="font-black text-slate-900 text-base">{formattaImporto(importoRegistrato(item))}</span>
                   </div>
 
                   <p className="text-xs font-semibold text-slate-700">{statoPrenotazione(item)}</p>
@@ -406,7 +413,7 @@ export default function ReportPage() {
                           {!item.annullata_il && <span className="mt-1 block text-xs text-slate-500">{stato}</span>}
                         </td>
                         <td className="py-3 px-4 text-right font-bold text-slate-900">
-                          {formattaImporto(item.costo)}
+                          {formattaImporto(importoRegistrato(item))}
                         </td>
                         <td className="py-3 px-4 text-center">
                           <button

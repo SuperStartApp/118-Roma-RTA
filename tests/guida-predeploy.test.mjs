@@ -20,7 +20,7 @@ function named(file, name, context = {}) {
   }
   visit(root);
   assert.ok(value, name);
-  return transpile(`${value}\n${name};`, context);
+  return transpile(`${value}\n${name};`, { leggiConIncasso: (query) => query(true), ...context });
 }
 
 const noop = () => {};
@@ -170,13 +170,38 @@ test("Guida: sei sezioni, collegamenti validi e informazioni sulle funzioni inat
   assert.ok(fs.readFileSync("app/(centrale)/layout.tsx", "utf8").includes('href: "/guida"'));
 });
 
-test("Endpoint incasso: 503 anche con configurazione simulata presente", async () => {
+test("Endpoint incasso: origine, sessione e parametri verificati; solo la RPC registra", async () => {
   const source = fs.readFileSync("app/api/autista/conferma-incasso/route.ts", "utf8");
-  for (const configured of [false, true]) {
-    const exports = {};
-    transpile(source, { exports, require: () => ({ isSupabaseServerConfigured: () => configured }) });
-    const response = await exports.POST();
-    assert.equal(response.status, 503);
-    assert.equal((await response.json()).success, false);
-  }
+  const exports = {};
+  const id = "40000000-0000-4000-8000-000000000001";
+  let sessione;
+  const chiamate = [];
+  transpile(source, { exports, require: (nome) => ({
+    "@/app/lib/autista-sessione": {
+      noStore: { "Cache-Control": "no-store" },
+      origineValida: (req) => req.headers.get("origin") === "https://esempio.test",
+      sessioneAutista: async () => sessione,
+    },
+    "@/app/lib/incassi": { metodoIncassoValido: (valore) => valore === "Carta", messaggioIncasso: String },
+    "@/app/lib/supabase-server": {
+      createSupabaseServerClient: () => ({ rpc: async (...args) => {
+        chiamate.push(args);
+        return { data: chiamate.length === 1 ? "registrato" : "gia_incassato" };
+      } }),
+    },
+  })[nome] });
+  const richiesta = (body, origin = "https://esempio.test") => new Request("https://esempio.test/api/autista/conferma-incasso", {
+    method: "POST", headers: { origin }, body: JSON.stringify(body),
+  });
+  const body = { id, metodo: "Carta", totaleAtteso: 130, p_autista: "ignorato", costo: 1 };
+  assert.equal((await exports.POST(richiesta(body, "https://estraneo.test"))).status, 403);
+  assert.equal((await exports.POST(richiesta(body))).status, 401);
+  sessione = { autista_id: "autista-dalla-sessione" };
+  assert.equal((await exports.POST(richiesta({ ...body, metodo: "errato" }))).status, 400);
+  assert.equal(chiamate.length, 0);
+  const risposte = await Promise.all([exports.POST(richiesta(body)), exports.POST(richiesta(body))]);
+  assert.deepEqual(risposte.map(({ status }) => status).sort(), [200, 409]);
+  assert.deepEqual(JSON.parse(JSON.stringify(chiamate[0])), ["roma_rta_incassa_autista", {
+    p_id: id, p_metodo: "Carta", p_atteso: 130, p_autista: sessione.autista_id,
+  }]);
 });

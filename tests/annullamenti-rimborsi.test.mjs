@@ -26,16 +26,20 @@ function load(file, dependencies = {}) {
 }
 
 const stato = load("app/lib/stato-prenotazione.ts");
-const operazioni = load("app/lib/operazioni-prenotazioni.ts", { "./stato-prenotazione": stato });
 const tempi = load("app/lib/tempi-servizio.ts");
+const economia = load("app/lib/economia-servizio.ts", { "./tempi-servizio": tempi });
+const incassi = load("app/lib/incassi.ts");
+const operazioni = load("app/lib/operazioni-prenotazioni.ts", {
+  "./stato-prenotazione": stato, "./economia-servizio": economia, "./incassi": incassi,
+});
 const { condizioniWhatsApp } = load("app/lib/condizioni-whatsapp.ts", {
-  "./stato-prenotazione": stato, "./tempi-servizio": tempi,
+  "./stato-prenotazione": stato, "./tempi-servizio": tempi, "./economia-servizio": economia,
 });
 
 function prenotazione(values = {}) {
   return {
     id: "corsa-demo", costo: 120.50, pagato: false, metodo_pagamento: "Contanti",
-    annullata_il: null, rimborso_effettuato_il: null, autista_id: "autista-demo",
+    annullata_il: null, rimborso_effettuato_il: null, ora_fine_effettiva: null, autista_id: "autista-demo",
     data_appuntamento: "2026-11-08", pazienti: { nome: "Mario", cognome: "Rossi" },
     ...values,
   };
@@ -98,7 +102,7 @@ function functionFromPage(file, name, context) {
   }
   visit(source);
   assert.ok(declaration, name);
-  return compile(`${declaration}\n${name};`, { Date, console, setErroreCaricamento: () => {}, ...context });
+  return compile(`${declaration}\n${name};`, { Date, console, setErroreCaricamento: () => {}, ...stato, ...incassi, ...context });
 }
 
 test("1. annullamento non pagato: solo timestamp, storico ed economia conservati", async () => {
@@ -187,6 +191,7 @@ test("7. agenda e dashboard autista escludono le corse annullate", async () => {
     limit: async () => ({ data: [active] }),
   };
   const risposta = await functionFromPage("app/api/autista/corse/route.ts", "GET", {
+    economiaServizio: economia.economiaServizio,
     sessioneAutista: async () => ({ autista_id: "autista-demo" }), noStore: {}, Response,
     createSupabaseServerClient: () => ({ from: () => query }),
   })();
@@ -197,7 +202,7 @@ test("7. agenda e dashboard autista escludono le corse annullate", async () => {
 
 test("API autista: entrambi gli assegnati ricevono le stesse marcature e i campi operativi", async () => {
   const corsa = { id: "corsa-demo", ore_incluse: 2, partenza_interno: "Scala A", arrivo_interno: "Interno 3",
-    ora_inizio_effettiva: "2026-11-08T10:00:00Z", ora_fine_effettiva: null };
+    ora_inizio_effettiva: "2026-11-08T10:00:00Z", ora_fine_effettiva: "2026-11-08T12:16:00Z" };
   const assegnati = ["primo", "secondo"];
   for (const id of [...assegnati, "estraneo"]) {
     let filtro;
@@ -205,20 +210,32 @@ test("API autista: entrambi gli assegnati ricevono le stesse marcature e i campi
       select: (campi) => {
         assert.match(campi, /roma_rta_prenotazioni_autisti!inner/);
         for (const campo of ["ore_incluse", "partenza_interno", "arrivo_interno"]) assert.ok(campi.includes(campo));
-        assert.doesNotMatch(campi, /costo|numero_tessera|codice_fiscale|patologia/);
+        assert.doesNotMatch(campi, /numero_tessera|codice_fiscale|patologia/);
         return query;
       },
       eq: (campo, valore) => { assert.equal(campo, "assegnazioni.autista_id"); filtro = valore; return query; },
       is: () => query,
       order: () => query,
-      limit: async () => ({ data: assegnati.includes(filtro) ? [corsa] : [] }),
+      limit: async () => ({ data: assegnati.includes(filtro)
+        ? [{ ...corsa, costo: 100, costo_ora_supplementare: 30, pagato: false, metodo_pagamento: "Contanti",
+          roma_rta_preventivo: { supplemento: 30, totale: 130 } }]
+        : [] }),
     };
     const risposta = await functionFromPage("app/api/autista/corse/route.ts", "GET", {
+      economiaServizio: economia.economiaServizio,
       sessioneAutista: async () => ({ autista_id: id }), noStore: {}, Response,
       createSupabaseServerClient: () => ({ from: () => query }),
     })();
     assert.equal(risposta.status, 200);
-    assert.deepEqual((await risposta.json()).corse, assegnati.includes(id) ? [corsa] : []);
+    const dati = (await risposta.json()).corse;
+    if (!assegnati.includes(id)) {
+      assert.deepEqual(dati, []);
+      continue;
+    }
+    assert.deepEqual(dati, [{ ...corsa, incasso: null, incassoConfermabile: true, metodo_pagamento: "Contanti", economia: {
+      concordato: 100, tariffa: 30, tolleranzaMinuti: 15, inTolleranza: false,
+      oreAddebitabili: 1, supplemento: 30, totale: 130, giaIncassato: false,
+    } }]);
   }
 });
 
@@ -242,7 +259,43 @@ test("WhatsApp: mostra solo importi e durate valorizzati e validi", () => {
   assert.match(testo, /Importo concordato.*120,50/);
   assert.match(testo, /Durata inclusa.*1,5 h/);
   assert.match(testo, /Costo per ogni ora aggiuntiva.*30,00/);
+  assert.match(testo, /15 minuti.*gratuiti/);
+  assert.match(testo, /ogni ora extra iniziata/);
   assert.doesNotMatch(condizioniWhatsApp({ costo: 70, costo_ora_supplementare: -10 }), /aggiuntiva/);
+  assert.doesNotMatch(condizioniWhatsApp({ costo: 70, costo_ora_supplementare: 30, ore_incluse: 0 }), /aggiuntiva|gratuiti/);
+});
+
+test("Supplemento: 15/16/60/61 minuti rispettano le ore extra iniziate", () => {
+  const inizio = Date.parse("2026-11-08T10:00:00Z");
+  const corsa = { costo: "120.10", costo_ora_supplementare: "30.20", ore_incluse: 3,
+    ora_inizio_effettiva: new Date(inizio).toISOString() };
+  for (const [extra, ore, supplemento, totale] of [
+    [15, 0, 0, 120.10], [16, 1, 30.20, 150.30], [60, 1, 30.20, 150.30], [61, 2, 60.40, 180.50],
+  ]) {
+    const fine = inizio + (180 + extra) * 60_000;
+    const esito = economia.economiaServizio({ ...corsa, ora_fine_effettiva: new Date(fine).toISOString() }, fine + 86_400_000);
+    assert.equal(esito.inTolleranza, extra === 15);
+    assert.equal(esito.oreAddebitabili, ore);
+    assert.equal(esito.supplemento, supplemento);
+    assert.equal(esito.totale, totale);
+  }
+});
+
+test("Letture compatibili prima della migrazione, senza mascherare errori di accesso", async () => {
+  const tentativi = [];
+  const compatibile = await incassi.leggiConIncasso(async (conIncasso) => {
+    tentativi.push(conIncasso);
+    return conIncasso
+      ? { error: { code: "PGRST200", message: "relationship roma_rta_incassi not found" } }
+      : { data: [], error: null };
+  });
+  assert.deepEqual(tentativi, [true, false]);
+  assert.equal(compatibile.incassiDisponibili, false);
+  const nonAutorizzato = await incassi.leggiConIncasso(async (conIncasso) => {
+    assert.equal(conIncasso, true);
+    return { error: { code: "42501", message: "roma_rta_incassi" } };
+  });
+  assert.equal(nonAutorizzato.error.code, "42501");
 });
 
 test("8. report: sei totali coerenti per i cinque stati", () => {

@@ -1,6 +1,10 @@
 "use client";
 
 import TempiServizio from "@/components/TempiServizio";
+import RiepilogoEconomicoServizio from "@/components/RiepilogoEconomicoServizio";
+import ConfermaIncassoAutista from "@/components/ConfermaIncassoAutista";
+import type { IncassoRegistrato } from "@/app/lib/incassi";
+import type { EconomiaServizio } from "@/app/lib/economia-servizio";
 import type { TempiPrenotazione } from "@/app/lib/tempi-servizio";
 
 import React, { useEffect, useState } from "react";
@@ -35,11 +39,16 @@ type CorsaAutista = TempiPrenotazione
     serve_ossigeno: boolean | null;
     serve_medico: boolean | null;
     note: string | null;
+    economia: EconomiaServizio;
+    incasso: IncassoRegistrato | null;
+    incassoConfermabile: boolean;
+    metodo_pagamento: string | null;
     pazienti: { nome: string; cognome: string; telefono: string | null; peso_approssimativo: string | null } | null;
   };
 
 export default function AutistaDashboard() {
   const [corse, setCorse] = useState<CorsaAutista[]>([]);
+  const [incassiDisponibili, setIncassiDisponibili] = useState(false);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [nomeAutista, setNomeAutista] = useState("");
@@ -74,6 +83,7 @@ export default function AutistaDashboard() {
       setNomeAutista(`${m.autista.nome} ${m.autista.cognome||""}`.trim());
       setTesseraAutista(m.autista.numero_tessera?`${m.autista.numero_tessera}/${m.autista.anno_tessera||""}`:null);
       setCorse(c.corse||[]);setError(null);
+      setIncassiDisponibili(c.incassiDisponibili === true);
     }catch(e){setError(e instanceof Error?e.message:"Errore di connessione");}finally{setLoading(false);}
   }
   async function registraOra(id:string,tipo:"inizio"|"fine"){
@@ -336,6 +346,13 @@ export default function AutistaDashboard() {
                   </div>
 
                   <TempiServizio corsa={corsa} />
+                  <RiepilogoEconomicoServizio economia={corsa.economia} conclusa={haFinito}
+                    metodo={corsa.metodo_pagamento} incasso={corsa.incasso} autista />
+                  {haFinito && !corsa.economia.giaIncassato && !corsa.incasso && (
+                    incassiDisponibili && corsa.incassoConfermabile && corsa.economia.totale !== null
+                      ? <ConfermaIncassoAutista id={corsa.id} totale={corsa.economia.totale} metodoPrevisto={corsa.metodo_pagamento} aggiorna={() => carica(false)} />
+                      : <p className="text-xs text-slate-600">Per registrare l’incasso, contatta la centrale.</p>
+                  )}
 
                   <div className="space-y-2 text-sm text-slate-700">
                     {(["partenza", "arrivo"] as const).map((luogo) => {

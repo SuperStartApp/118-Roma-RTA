@@ -1,7 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { costoValido, rimborsoPendente, type DatiEconomiciPrenotazione } from "./stato-prenotazione";
+import { messaggioIncasso, metodoIncassoValido, type PreventivoIncasso } from "./incassi";
 
-type Prenotazione = DatiEconomiciPrenotazione & { id: string };
+type Prenotazione = DatiEconomiciPrenotazione & {
+  id: string;
+  metodo_pagamento?: string | null;
+  ora_fine_effettiva?: string | null;
+  roma_rta_preventivo?: PreventivoIncasso | null;
+};
 const colonne = "id, costo, metodo_pagamento, pagato, annullata_il, rimborso_effettuato_il";
 
 function verificaEsito(data: Prenotazione | null, error: { message: string } | null) {
@@ -41,13 +47,26 @@ export async function registraRimborso(client: SupabaseClient, p: Prenotazione) 
   return confermata;
 }
 
-export async function cambiaPagamento(client: SupabaseClient, p: Prenotazione) {
-  if (p.annullata_il || p.rimborso_effettuato_il || typeof p.pagato !== "boolean") {
+export async function cambiaPagamento(client: SupabaseClient, p: Prenotazione, metodo = p.metodo_pagamento) {
+  if (p.annullata_il || p.rimborso_effettuato_il) {
     throw new Error("Il pagamento di una prenotazione annullata non può essere modificato.");
   }
+  if (p.ora_fine_effettiva) {
+    if (p.pagato || p.incasso) throw new Error("L’incasso è già registrato.");
+    const totale = p.roma_rta_preventivo?.totale;
+    if (!metodoIncassoValido(metodo) || totale === undefined || totale <= 0) {
+      throw new Error("Verifica l’importo e il metodo di pagamento prima di confermare.");
+    }
+    const { data, error } = await client.rpc("roma_rta_incassa_centrale", { p_id: p.id, p_metodo: metodo, p_atteso: totale });
+    if (error) throw new Error("Incasso temporaneamente non disponibile.");
+    if (data !== "registrato") throw new Error(messaggioIncasso(data));
+    return { ...p, pagato: true };
+  }
+  if (typeof p.pagato !== "boolean") throw new Error("Stato del pagamento non disponibile.");
   const { data, error } = await client.from("prenotazioni")
     .update({ pagato: !p.pagato })
     .eq("id", p.id).is("annullata_il", null).is("rimborso_effettuato_il", null)
+    .is("ora_fine_effettiva", null)
     .eq("pagato", p.pagato).select(colonne).maybeSingle();
   const confermata = verificaEsito(data, error);
   if (confermata.pagato !== !p.pagato || confermata.annullata_il) {

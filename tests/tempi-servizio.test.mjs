@@ -94,3 +94,80 @@ test("Corsa da 3 ore: soglia, extra in agenda e a bordo, ricaricamento e fine co
   assert.equal(primo.render(), riepilogo);
   assert.equal(vista().render(), riepilogo);
 });
+
+test("Un incasso esistente e una ricevuta emessa mantengono l’importo registrato", () => {
+  const stato = carica("app/lib/stato-prenotazione.ts");
+  const tempi = carica("app/lib/tempi-servizio.ts");
+  const { economiaServizio } = carica("app/lib/economia-servizio.ts", { "./tempi-servizio": tempi });
+  const { default: Riepilogo } = carica("components/RiepilogoEconomicoServizio.tsx", {
+    "react/jsx-runtime": jsxRuntime, "@/app/lib/stato-prenotazione": stato,
+  });
+  const corsa = { costo: 120, costo_ora_supplementare: 30, ore_incluse: 3,
+    ora_inizio_effettiva: "2026-12-01T08:00:00Z", ora_fine_effettiva: "2026-12-01T12:01:00Z" };
+  const preventivo = economiaServizio(corsa, null);
+  assert.equal(preventivo.totale, 180);
+  const giaPagata = renderToStaticMarkup(Riepilogo({
+    economia: economiaServizio({ ...corsa, pagato: true }, null), conclusa: true, autista: true,
+  }));
+  assert.match(giaPagata, /Incasso registrato<\/dt><dd[^>]*>120,00/);
+  assert.doesNotMatch(giaPagata, /180,00|Supplemento maturato/);
+
+  const giaEmessa = renderToStaticMarkup(Riepilogo({
+    economia: preventivo, conclusa: true, metodo: "Contanti",
+    ricevuta: { importo: 110, metodo_pagamento: "Carta" },
+  }));
+  assert.match(giaEmessa, /Importo in ricevuta<\/dt><dd[^>]*>110,00/);
+  assert.match(giaEmessa, />Carta</);
+  assert.doesNotMatch(giaEmessa, /180,00|Supplemento maturato|Contanti/);
+});
+
+test("L’autista può differire l’incasso e deve confermare esplicitamente importo e metodo", async () => {
+  const stato = carica("app/lib/stato-prenotazione.ts");
+  const incassi = carica("app/lib/incassi.ts");
+  const stati = [];
+  let posizione = 0;
+  const invii = [];
+  let aggiornamenti = 0;
+  const { default: Conferma } = carica("components/ConfermaIncassoAutista.tsx", {
+    "react/jsx-runtime": jsxRuntime,
+    "@/app/lib/incassi": incassi,
+    "@/app/lib/stato-prenotazione": stato,
+    react: {
+      useState: (iniziale) => {
+        const indice = posizione++;
+        if (!(indice in stati)) stati[indice] = iniziale;
+        return [stati[indice], (valore) => { stati[indice] = valore; }];
+      },
+      useRef: () => ({ current: false }),
+    },
+  }, {
+    fetch: async (url, richiesta) => {
+      invii.push([url, JSON.parse(richiesta.body)]);
+      return { ok: true };
+    },
+  });
+  const vista = () => {
+    posizione = 0;
+    return Conferma({ id: "corsa-demo", totale: 160, metodoPrevisto: "Contanti",
+      aggiorna: async () => { aggiornamenti++; } });
+  };
+  function trova(nodo, criterio) {
+    if (Array.isArray(nodo)) return nodo.map((figlio) => trova(figlio, criterio)).find(Boolean);
+    if (!nodo?.props) return undefined;
+    return criterio(nodo) ? nodo : trova(nodo.props.children, criterio);
+  }
+  const pulsante = (testo) => trova(vista(), (nodo) => nodo.type === "button" && nodo.props.children === testo);
+  assert.ok(pulsante("Incassato"));
+  pulsante("Da incassare").props.onClick();
+  assert.match(renderToStaticMarkup(vista()), /Da incassare.*più tardi/);
+  assert.equal(invii.length, 0);
+  pulsante("Registra incasso").props.onClick();
+  const forma = vista();
+  assert.match(renderToStaticMarkup(forma), /160,00/);
+  assert.equal(invii.length, 0);
+  trova(forma, (nodo) => nodo.type === "select").props.onChange({ target: { value: "Carta" } });
+  trova(vista(), (nodo) => nodo.type === "form").props.onSubmit({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(invii, [["/api/autista/conferma-incasso", { id: "corsa-demo", metodo: "Carta", totaleAtteso: 160 }]]);
+  assert.equal(aggiornamenti, 1);
+});

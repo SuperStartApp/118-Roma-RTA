@@ -3,8 +3,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "@/app/lib/supabase";
 import ErroreCaricamento from "@/components/ErroreCaricamento";
+import { leggiConIncasso, metodoIncassoValido, metodiIncasso, type PreventivoIncasso } from "@/app/lib/incassi";
 import { annullaPrenotazione, registraRimborso, cambiaPagamento } from "@/app/lib/operazioni-prenotazioni";
-import { statoPrenotazione, rimborsoPendente, formattaImporto, costoValido, type DatiEconomiciPrenotazione } from "@/app/lib/stato-prenotazione";
+import { statoPrenotazione, rimborsoPendente, formattaImporto, costoValido, importoRegistrato, type DatiEconomiciPrenotazione } from "@/app/lib/stato-prenotazione";
 import Link from "next/link";
 import AutistiAggiuntivi from "@/components/AutistiAggiuntivi";
 import AvvisaAutista from "@/components/AvvisaAutista";
@@ -32,8 +33,10 @@ interface Prenotazione extends DatiEconomiciPrenotazione {
   id: string;
   data_appuntamento: string;
   ora_appuntamento: string;
-  metodo_pagamento: string;
+  metodo_pagamento: string | null;
   pagato: boolean;
+  ora_fine_effettiva: string | null;
+  roma_rta_preventivo?: PreventivoIncasso | null;
   autista_id: string | null;
   assegnazioni: { autista_id: string; autisti: { id: string; nome: string; cognome: string; telefono?: string | null } | null }[];
   partenza_citta?: string;
@@ -76,7 +79,11 @@ export default function ListaPrenotazioni() {
     setTodayStr(`${y}-${m}-${day}`);
 
     fetchAutisti();
-    fetchPrenotazioni();
+    void fetchPrenotazioni();
+    const timer = window.setInterval(() => {
+      if (!operationLock.current && document.visibilityState === "visible") void fetchPrenotazioni(false);
+    }, 30_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   async function fetchAutisti() {
@@ -94,23 +101,23 @@ export default function ListaPrenotazioni() {
     }
   }
 
-  async function fetchPrenotazioni() {
-    setLoading(true);
-    setErroreCaricamento(null);
+  async function fetchPrenotazioni(iniziale = true) {
+    if (iniziale) { setLoading(true); setErroreCaricamento(null); }
     try {
-      const { data, error } = await supabase
+      const { data, error } = await leggiConIncasso((includiIncasso) => supabase
         .from("prenotazioni")
-        .select(`*, pazienti(id, nome, cognome, telefono), autisti!autista_id(id, nome, cognome, telefono), assegnazioni:roma_rta_prenotazioni_autisti(autista_id, autisti(id,nome,cognome,telefono))`)
+        .select(`*, pazienti(id, nome, cognome, telefono), autisti!autista_id(id, nome, cognome, telefono), assegnazioni:roma_rta_prenotazioni_autisti(autista_id, autisti(id,nome,cognome,telefono))${includiIncasso ? ", incasso:roma_rta_incassi(supplemento,totale,metodo,incassato_il,autista_id,autisti(nome,cognome)), roma_rta_preventivo" : ""}` as string)
         .order("data_appuntamento", { ascending: false })
-        .order("ora_appuntamento", { ascending: true });
+        .order("ora_appuntamento", { ascending: true }));
 
       if (error) throw error;
+      if (!iniziale && operationLock.current) return;
       setPrenotazioni((data || []) as unknown as Prenotazione[]);
     } catch (error: any) {
       console.error("Errore fetch prenotazioni:", error.message);
-      setErroreCaricamento("Impossibile caricare le prenotazioni. Verifica la connessione e riprova.");
+      if (iniziale) setErroreCaricamento("Impossibile caricare le prenotazioni. Verifica la connessione e riprova.");
     } finally {
-      setLoading(false);
+      if (iniziale) setLoading(false);
     }
   }
 
@@ -140,16 +147,28 @@ export default function ListaPrenotazioni() {
         if (p.annullata_il) throw new Error("La prenotazione è già annullata.");
         if (!window.confirm(`ANNULLA PRENOTAZIONE\n\n${dettagli}\n\n${p.pagato ? "Il rimborso integrale sarà obbligatorio e resterà da effettuare." : "Non è previsto alcun rimborso."}\n\nConfermi l’annullamento? Il record sarà conservato.`)) return;
       }
+      let metodo = p.metodo_pagamento;
+      if (azione === "pagamento" && p.ora_fine_effettiva && !p.pagato) {
+        if (!metodoIncassoValido(metodo)) {
+          const scelto = window.prompt(`Metodo di pagamento: ${metodiIncasso.join(", ")}`);
+          if (scelto === null) return;
+          metodo = scelto.trim();
+        }
+        const totale = p.roma_rta_preventivo?.totale;
+        if (!metodoIncassoValido(metodo) || totale === undefined || totale <= 0) throw new Error("Verifica il totale e il metodo di pagamento.");
+        if (!window.confirm(`Confermi di aver ricevuto ${formattaImporto(totale)} con ${metodo}?`)) return;
+      }
       if (azione === "rimborso") {
-        if (!rimborsoPendente(p) || !costoValido(p.costo)) throw new Error("Verifica lo stato e l’importo originale prima del rimborso.");
-        if (!window.confirm(`REGISTRA RIMBORSO INTEGRALE\n\n${dettagli}\n\nImporto da restituire: ${formattaImporto(p.costo)} (100%).\n\nConfermi che tutto il denaro è già stato effettivamente restituito? Questa azione registra il rimborso e non trasferisce denaro.`)) return;
+        if (!rimborsoPendente(p) || !costoValido(importoRegistrato(p))) throw new Error("Verifica lo stato e l’importo incassato prima del rimborso.");
+        if (!window.confirm(`REGISTRA RIMBORSO INTEGRALE\n\n${dettagli}\n\nImporto da restituire: ${formattaImporto(importoRegistrato(p))} (100%).\n\nConfermi che tutto il denaro è già stato effettivamente restituito? Questa azione registra il rimborso e non trasferisce denaro.`)) return;
       }
       setProcessingId(p.id);
       setEsito(null);
       const aggiornata = azione === "annulla" ? await annullaPrenotazione(supabase, p)
         : azione === "rimborso" ? await registraRimborso(supabase, p)
-        : await cambiaPagamento(supabase, p);
+        : await cambiaPagamento(supabase, p, metodo);
       setPrenotazioni((prev) => prev.map((item) => item.id === p.id ? { ...item, ...aggiornata } : item));
+      if (azione === "pagamento" && p.ora_fine_effettiva) await fetchPrenotazioni();
       setEsito({ type: "success", text: azione === "pagamento" ? "Stato del pagamento aggiornato." : statoPrenotazione(aggiornata) });
     } catch (error) {
       setEsito({ type: "error", text: error instanceof Error ? error.message : "Operazione non riuscita. Aggiorna l’elenco." });
@@ -162,8 +181,8 @@ export default function ListaPrenotazioni() {
   const azionePrenotazione = (p: Prenotazione) => {
     if (p.annullata_il && !rimborsoPendente(p)) return null;
     return (
-      <button type="button" disabled={!!processingId || !!updatingId || (rimborsoPendente(p) && !costoValido(p.costo))}
-        title={rimborsoPendente(p) && !costoValido(p.costo) ? "Importo originale non disponibile: rimborso non registrabile" : undefined}
+      <button type="button" disabled={!!processingId || !!updatingId || (rimborsoPendente(p) && !costoValido(importoRegistrato(p)))}
+        title={rimborsoPendente(p) && !costoValido(importoRegistrato(p)) ? "Importo originale non disponibile: rimborso non registrabile" : undefined}
         onClick={() => confermaOperazione(p, p.annullata_il ? "rimborso" : "annulla")}
         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold disabled:opacity-50 ${p.annullata_il ? "border-amber-300 bg-amber-50 text-amber-900" : "border-rose-200 bg-rose-50 text-rose-700"}`}>
         {processingId === p.id ? <Loader2 size={14} className="animate-spin" /> : <Ban size={14} />}
@@ -188,11 +207,11 @@ export default function ListaPrenotazioni() {
   }
 
   const badgePagamento = (p: Prenotazione) => (
-    <button type="button" disabled={!!p.annullata_il || !!processingId || !!updatingId}
+    <button type="button" disabled={!!p.annullata_il || !!processingId || !!updatingId || Boolean(p.pagato && p.ora_fine_effettiva)}
       onClick={() => confermaOperazione(p, "pagamento")} aria-pressed={p.pagato}
-      title={p.annullata_il ? "Storico del pagamento non modificabile" : p.pagato ? "Segna come da incassare" : "Conferma pagamento ricevuto"}
+      title={(p.annullata_il || (p.pagato && p.ora_fine_effettiva)) ? "Storico del pagamento non modificabile" : p.pagato ? "Segna come da incassare" : "Conferma pagamento ricevuto"}
       className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold disabled:cursor-default ${rimborsoPendente(p) ? "border-amber-300 bg-amber-50 text-amber-900" : p.annullata_il ? "border-slate-300 bg-slate-100 text-slate-700" : p.pagato ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
-      <CreditCard size={12} className="shrink-0" />{statoPrenotazione(p)}
+      <CreditCard size={12} className="shrink-0" />{statoPrenotazione(p)}{p.incasso?.autisti && ` | ${[p.incasso.autisti.nome, p.incasso.autisti.cognome].filter(Boolean).join(" ")}`}
     </button>
   );
 
@@ -272,7 +291,7 @@ export default function ListaPrenotazioni() {
         </div>
 
         {esito && <div role={esito.type === "error" ? "alert" : "status"} className={esito.type === "error" ? "rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" : "rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"}>{esito.text}</div>}
-        <button type="button" onClick={fetchPrenotazioni} disabled={loading || !!processingId || !!updatingId} className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 disabled:opacity-50"><RotateCcw size={14} /> Aggiorna elenco</button>
+        <button type="button" onClick={() => void fetchPrenotazioni()} disabled={loading || !!processingId || !!updatingId} className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 disabled:opacity-50"><RotateCcw size={14} /> Aggiorna elenco</button>
 
         {erroreAutisti && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{erroreAutisti} <button type="button" onClick={() => void fetchAutisti()} className="font-semibold underline">Riprova</button></div>}
 

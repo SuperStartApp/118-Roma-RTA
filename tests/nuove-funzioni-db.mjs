@@ -31,6 +31,7 @@ const paziente = "30000000-0000-4000-8000-000000000001";
 const corsa = "40000000-0000-4000-8000-000000000001";
 const altraCorsa = "40000000-0000-4000-8000-000000000002";
 const nonPagata = "40000000-0000-4000-8000-000000000003";
+const migrazioneIncassi = "20261201000100_incassi_autisti.sql";
 const chiamante = "SET ROLE authenticated; SET request.jwt.claim.sub = '" + operatore + "'; ";
 const corse = "SET ROLE service_role; ";
 const idAutisti = "ARRAY['" + primo + "', '" + secondo + "']::uuid[]";
@@ -66,7 +67,7 @@ try {
     readFileSync("supabase/checks/preinstallazione_nuove_funzioni.sql", "utf8") + "\nROLLBACK;";
   assert.match(await sql(preinstallazione), /Prerequisiti\|public\.pazienti\|FAIL\|/);
   await sql(readFileSync("supabase/checks/fixture_nuove_funzioni.sql", "utf8"));
-  const migrazioni = readdirSync("supabase/migrations").filter((nome) => nome.endsWith(".sql")).sort();
+  const migrazioni = readdirSync("supabase/migrations").filter((nome) => nome.endsWith(".sql") && nome !== migrazioneIncassi).sort();
   for (const nome of migrazioni) {
     if (nome.startsWith("20261123000100")) {
       await sql("INSERT INTO public.autisti(id, nome, pin) VALUES ('" + primo + "', 'Primo', '910001'), ('" + secondo + "', 'Secondo', '910002'), ('" + estraneo + "', 'Estraneo', '910003');");
@@ -198,6 +199,64 @@ try {
   await assertSql("SET ROLE anon; SELECT id FROM public.drive_test_isolamento;", "1");
   console.log("Contatori indipendenti, occupazione, rollover Europe/Rome, ricevute immutabili e permessi verificati.");
   console.log("Condivisione ricevute: isolamento, autorizzazioni, scadenza, reinvio e revoca verificati.");
+
+  const ricevutaStorica = await sql("SELECT to_jsonb(r) FROM public.roma_rta_ricevute r WHERE id = '" + emessa + "';");
+  await sql(readFileSync("supabase/migrations/" + migrazioneIncassi, "utf8"));
+  const checkIncassi = readFileSync("supabase/checks/postinstallazione_incassi_autisti.sql", "utf8");
+  assert.doesNotMatch(await sql("BEGIN READ ONLY; " + checkIncassi + " ROLLBACK;"), /\|FAIL\|/);
+  const creaCorsaConclusa = async (extraMinuti) => {
+    const id = randomUUID();
+    await sql(`INSERT INTO public.prenotazioni(id,paziente_id,costo,ore_incluse,costo_ora_supplementare,metodo_pagamento,pagato,
+      data_appuntamento,ora_inizio_effettiva,ora_fine_effettiva)
+      VALUES ('${id}','${paziente}',100,3,30,'Contanti',false,'2026-12-31','2026-12-31 08:00+00',
+        TIMESTAMPTZ '2026-12-31 11:00+00' + make_interval(mins => ${extraMinuti}));`);
+    await sql(chiamante + `SELECT public.roma_rta_assegna_autisti('${id}', ${idAutisti});`);
+    return id;
+  };
+  const incassa = (id, autista, totale, metodo = "Carta") =>
+    `SELECT public.roma_rta_incassa_autista('${id}', '${autista}', '${metodo}', ${totale});`;
+  const incassaCentrale = (id, totale) => `SELECT public.roma_rta_incassa_centrale('${id}', 'Contanti', ${totale});`;
+  for (const [minuti, supplemento] of [[15, 0], [16, 30], [60, 30], [61, 60]]) {
+    const id = await creaCorsaConclusa(minuti);
+    await assertSql(chiamante + `SELECT (public.roma_rta_preventivo(p)->>'totale')::numeric(12,2)
+      FROM public.prenotazioni p WHERE p.id='${id}';`, `${100 + supplemento}.00`);
+    await assertSql(corse + incassa(id, primo, 100 + supplemento), "registrato");
+    await assertSql(`SELECT p.costo, p.pagato, i.supplemento, i.totale, i.metodo, i.autista_id, i.incassato_il IS NOT NULL
+      FROM public.prenotazioni p JOIN public.roma_rta_incassi i ON i.prenotazione_id=p.id WHERE p.id='${id}';`,
+      `100|t|${supplemento}.00|${100 + supplemento}.00|Carta|${primo}|t`);
+  }
+  const contesa = await creaCorsaConclusa(61);
+  await assertSql(corse + incassa(contesa, estraneo, 160), "non_disponibile");
+  await assertSql(corse + incassa(contesa, primo, 1), "importo_cambiato");
+  await assert.rejects(sql(chiamante + incassa(contesa, primo, 160)), /42501/);
+  await assert.rejects(sql("SET ROLE authenticated; " + incassaCentrale(contesa, 160)), /42501/);
+  assert.deepEqual((await concorrenza(corse, incassa(contesa, primo, 160), incassa(contesa, secondo, 160))).sort(),
+    ["gia_incassato", "registrato"]);
+  const misto = await creaCorsaConclusa(16);
+  const misti = await Promise.all([
+    sql(chiamante + "BEGIN; " + incassaCentrale(misto, 130) + " SELECT pg_sleep(0.15); COMMIT;"),
+    sql(corse + incassa(misto, secondo, 130)),
+  ]);
+  assert.deepEqual(misti.sort(), ["gia_incassato", "registrato"]);
+  const legacy = await creaCorsaConclusa(16);
+  const esitiLegacy = await Promise.all([
+    sql(chiamante + `UPDATE public.prenotazioni SET pagato = true WHERE id='${legacy}' AND pagato IS FALSE RETURNING id;`),
+    sql(corse + incassa(legacy, primo, 130)),
+  ]);
+  assert.ok(JSON.stringify(esitiLegacy) === JSON.stringify([legacy, "gia_incassato"])
+    || JSON.stringify(esitiLegacy) === JSON.stringify(["", "registrato"]));
+  await assert.rejects(sql(chiamante + `UPDATE public.prenotazioni SET pagato = false WHERE id='${contesa}';`), /23514/);
+  await assert.rejects(sql(chiamante + `UPDATE public.prenotazioni SET costo = 1 WHERE id='${contesa}';`), /23514/);
+  await assert.rejects(sql(chiamante + `UPDATE public.roma_rta_incassi SET totale = 1 WHERE prenotazione_id='${contesa}';`), /42501/);
+  await assertSql("SET ROLE authenticated; SELECT count(*) FROM public.roma_rta_incassi;", "0");
+  const nuovaEmissione = emetti(contesa, "Incasso autista", 160).replace("'Contanti'", "'Carta'");
+  await assert.rejects(sql(chiamante + nuovaEmissione.replace("160,", "100,")), /cambiati dopo/);
+  const nuovaRicevuta = await sql(chiamante + nuovaEmissione);
+  await assertSql(chiamante + `SELECT importo,metodo_pagamento FROM public.roma_rta_ricevute WHERE id='${nuovaRicevuta}';`, "160.00|Carta");
+  await assertSql(corse + incassa(corsa, primo, 90), "ricevuta_emessa");
+  await assertSql(corse + incassa(contesa, primo, 160), "ricevuta_emessa");
+  await assertSql("SELECT to_jsonb(r) FROM public.roma_rta_ricevute r WHERE id = '" + emessa + "';", ricevutaStorica);
+  console.log("Incassi: soglie, due autisti, centrale concorrente anche legacy, permessi, ricevute nuove e storiche verificati.");
 } finally {
   await sql("DROP DATABASE " + database + ";", "postgres");
 }

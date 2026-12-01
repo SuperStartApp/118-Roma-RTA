@@ -2,6 +2,9 @@
 
 import { condizioniWhatsApp } from "@/app/lib/condizioni-whatsapp";
 import TempiServizio from "@/components/TempiServizio";
+import RiepilogoEconomicoServizio from "@/components/RiepilogoEconomicoServizio";
+import { leggiConIncasso, type IncassoRegistrato, type PreventivoIncasso } from "@/app/lib/incassi";
+import { economiaServizio } from "@/app/lib/economia-servizio";
 
 import { formattaNumero } from "@/app/lib/formatta-numero";
 
@@ -49,18 +52,25 @@ function CorsaDetailContent() {
         setErroreCaricamento(null);
       }
       try {
-        const { data, error } = await supabase
+        const { data: risultato, error } = await leggiConIncasso((includiIncasso) => supabase
           .from("prenotazioni")
-          .select(`*, pazienti(*), assegnazioni:roma_rta_prenotazioni_autisti(autista_id, autisti(nome,cognome,telefono))`)
+          .select(`*, pazienti(*), ricevuta:roma_rta_ricevute(importo,metodo_pagamento), assegnazioni:roma_rta_prenotazioni_autisti(autista_id, autisti(nome,cognome,telefono))${includiIncasso ? ", incasso:roma_rta_incassi(supplemento,totale,metodo,incassato_il,autista_id,autisti(nome,cognome)), roma_rta_preventivo" : ""}` as string)
           .eq("id", params.id)
-          .single();
+          .single());
 
-        if (error) throw error;
+        if (error || !risultato) throw error ?? new Error("Prenotazione non disponibile");
+        const data = risultato as unknown as {
+          inizio_registrato_da: string | null;
+          fine_registrata_da: string | null;
+          incasso?: IncassoRegistrato | null;
+          roma_rta_preventivo?: PreventivoIncasso | null;
+        };
         const ids = [data.inizio_registrato_da, data.fine_registrata_da].filter((id): id is string => typeof id === "string");
         const { data: registranti } = ids.length
           ? await supabase.from("autisti").select("id,nome,cognome").in("id", ids)
           : { data: [] };
         setCorsa({ ...data,
+          incasso: data.incasso ?? null,
           inizio_da: registranti?.find((autista) => autista.id === data.inizio_registrato_da),
           fine_da: registranti?.find((autista) => autista.id === data.fine_registrata_da),
         });
@@ -179,7 +189,7 @@ function CorsaDetailContent() {
         {corsa.annullata_il && (
           <div className="mt-3 rounded-lg border border-slate-600 bg-slate-800 p-3 text-xs text-slate-100">
             <p>Annullata il {new Date(corsa.annullata_il).toLocaleString("it-IT")}. Costo originale: {formattaImporto(corsa.costo)}.</p>
-            {corsa.pagato && <p>Rimborso integrale {corsa.rimborso_effettuato_il ? `effettuato il ${new Date(corsa.rimborso_effettuato_il).toLocaleString("it-IT")}` : "da effettuare"}: {formattaImporto(corsa.costo)}. Incasso originale conservato.</p>}
+            {corsa.pagato && <p>Rimborso integrale {corsa.rimborso_effettuato_il ? `effettuato il ${new Date(corsa.rimborso_effettuato_il).toLocaleString("it-IT")}` : "da effettuare"}: {formattaImporto(corsa.incasso?.totale ?? corsa.costo)}. Incasso originale conservato.</p>}
           </div>
         )}
 
@@ -350,28 +360,23 @@ function CorsaDetailContent() {
           </div>
 
           <TempiServizio corsa={corsa} />
-          <div className="grid grid-cols-2 gap-3 text-center">
-            <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+          <RiepilogoEconomicoServizio economia={economiaServizio(corsa, null, corsa.roma_rta_preventivo ?? null)}
+            preventivoDisponibile={Boolean(corsa.roma_rta_preventivo)}
+            conclusa={Boolean(corsa.ora_fine_effettiva)} metodo={corsa.metodo_pagamento} incasso={corsa.incasso}
+            ricevuta={Array.isArray(corsa.ricevuta) ? corsa.ricevuta[0] : corsa.ricevuta} />
+          {(corsa.inizio_da || corsa.fine_da) && (
+            <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
               <span className="text-xs font-bold text-slate-600">Registrazione servizio</span>
               {corsa.inizio_da && <p className="text-xs text-slate-600">Inizio: {corsa.inizio_da.nome} {corsa.inizio_da.cognome}</p>}
               {corsa.fine_da && <p className="text-xs text-slate-600">Fine: {corsa.fine_da.nome} {corsa.fine_da.cognome}</p>}
             </div>
-            <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-              <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Importo</span>
-              <p className="text-base font-extrabold text-blue-900 mt-0.5">{formattaImporto(corsa.costo)}</p>
-            </div>
-          </div>
-
-          <div className="text-xs text-slate-500 pt-1">
-            <span>Metodo Concordato: </span>
-            <span className="font-semibold text-slate-800">{corsa.metodo_pagamento || "Non specificato"}</span>
-          </div>
+          )}
         </div>
       </div>
 
-        <EmissioneRicevuta key={corsa.id} id={corsa.id}
-          emettibile={corsa.pagato === true && Number(corsa.costo) > 0 && !corsa.annullata_il && !corsa.rimborso_effettuato_il}
-          importo={Number(corsa.costo)} metodo={corsa.metodo_pagamento} dataServizio={corsa.data_appuntamento}
+        <EmissioneRicevuta key={`${corsa.id}:${corsa.incasso?.incassato_il ?? ""}`} id={corsa.id}
+          emettibile={corsa.pagato === true && Number(corsa.incasso?.totale ?? corsa.costo) > 0 && !corsa.annullata_il && !corsa.rimborso_effettuato_il}
+          importo={Number(corsa.incasso?.totale ?? corsa.costo)} metodo={corsa.incasso?.metodo ?? corsa.metodo_pagamento} dataServizio={corsa.data_appuntamento}
           intestatario={[corsa.pazienti?.nome, corsa.pazienti?.cognome].filter(Boolean).join(" ")}
           telefonoProposto={corsa.pazienti?.telefono} />
     </div>
