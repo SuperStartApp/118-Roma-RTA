@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { MessageCircle } from "lucide-react";
+import { pulsanteWhatsApp } from "./ComunicazioniEmail";
 import { associazione } from "@/app/lib/associazione";
 import { apriWhatsAppConLink } from "@/app/lib/invio-tessera-whatsapp";
 import { tokenPubblicoValido } from "@/app/lib/link-tessera";
@@ -57,11 +59,11 @@ export default function InviaRicevutaWhatsApp({ id, telefonoProposto }: { id: st
     }
   }
 
-  if (!aperto) return <button type="button" className="text-sm font-semibold text-blue-800 underline" onClick={() => setAperto(true)}>
-    Invia ricevuta WhatsApp
-  </button>;
-
-  return <form className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm" onSubmit={(event) => {
+  return <>
+    <button type="button" className={pulsanteWhatsApp} aria-expanded={aperto} onClick={() => setAperto(true)}>
+      <MessageCircle size={16} aria-hidden /> Invia ricevuta WhatsApp
+    </button>
+    {aperto && <form className="order-last w-full space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm" onSubmit={(event) => {
     event.preventDefault();
     const numero = numeroWhatsApp(telefono);
     if (numero) void esegui("crea", numero);
@@ -82,5 +84,6 @@ export default function InviaRicevutaWhatsApp({ id, telefonoProposto }: { id: st
     </div>
     {esito && <p role={esito.errore ? "alert" : "status"}>{esito.testo}</p>}
     {whatsapp && <a href={whatsapp} target="_blank" rel="noopener noreferrer" className="text-blue-800 underline">Apri WhatsApp</a>}
-  </form>;
+    </form>}
+  </>;
 }

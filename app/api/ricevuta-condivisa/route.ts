@@ -26,7 +26,8 @@ export async function POST(request: Request) {
     if (!client) return indisponibile();
     const { data, error } = await client.rpc("roma_rta_leggi_ricevuta_condivisa", { p_hash: hashToken(token) });
     if (error) return indisponibile();
-    const ricevuta = data?.[0] as Ricevuta | undefined;
+    const documentoEmail = data?.[0] ? null : await client.rpc("roma_rta_leggi_ricevuta_email", { p_hash: hashToken(token) });
+    const ricevuta = (data?.[0] ?? documentoEmail?.data?.[0]) as Ricevuta | undefined;
     if (!ricevuta) return scaduto();
     const logo = await readFile(join(process.cwd(), "public", "roma-rta-logo.jpeg"));
     const file = await creaPdfRicevuta(ricevuta, ricevuta, logo);

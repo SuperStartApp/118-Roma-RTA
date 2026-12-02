@@ -14,7 +14,8 @@ export async function POST(request: Request) {
     if (!client) return risposta({ errore: "Servizio temporaneamente non disponibile. Riprova o contatta la centrale." }, 503);
     const { data, error } = await client.rpc("roma_rta_leggi_tessera", { p_hash: hashToken(token) });
     if (error) return risposta({ errore: "Servizio temporaneamente non disponibile. Riprova o contatta la centrale." }, 503);
-    const tessera = data?.[0];
+    const documentoEmail = data?.[0] ? null : await client.rpc("roma_rta_leggi_tessera_email", { p_hash: hashToken(token) });
+    const tessera = (data?.[0] ?? documentoEmail?.data?.[0]);
     if (!tessera) return risposta({ errore: "Collegamento non disponibile o scaduto. Contatta la centrale." }, 404);
     // Proiezione esplicita anche sul confine HTTP.
     return risposta({ tessera: { nome: tessera.nome, cognome: tessera.cognome, numero: tessera.numero, anno: tessera.anno, emissione: tessera.emissione, scadenza: tessera.scadenza } }, 200);

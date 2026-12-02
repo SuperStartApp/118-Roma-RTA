@@ -3,6 +3,7 @@
 import React, { useEffect, useState, Suspense } from "react";
 import { supabase } from "@/app/lib/supabase";
 import ErroreCaricamento from "@/components/ErroreCaricamento";
+import ComunicazioniEmail from "@/components/ComunicazioniEmail";
 import TesseraAssociativa from "@/components/TesseraAssociativa";
 import { idPazienteValido } from "@/app/lib/id-paziente";
 import { useParams } from "next/navigation";
@@ -65,11 +66,14 @@ function TesseraContent() {
     );
   }
 
-  return <TesseraAssociativa variante="interna"
+  return <>
+    {paziente.numero_tessera && <div className="mx-auto my-4 max-w-2xl px-4 print:hidden"><ComunicazioniEmail tipo="tessera" id={paziente.id} /></div>}
+    <TesseraAssociativa variante="interna"
     dati={{ nome: paziente.nome, cognome: paziente.cognome, numero: paziente.numero_tessera ?? null,
       anno: paziente.anno_tessera ?? null, emissione: paziente.data_tesseramento ?? null,
       scadenza: paziente.anno_tessera ? paziente.anno_tessera + "-12-31" : null }}
-    dettagliRiservati={{ dataNascita: paziente.data_nascita, codiceFiscale: paziente.codice_fiscale }} />;
+    dettagliRiservati={{ dataNascita: paziente.data_nascita, codiceFiscale: paziente.codice_fiscale }} />
+  </>;
 
 }
 

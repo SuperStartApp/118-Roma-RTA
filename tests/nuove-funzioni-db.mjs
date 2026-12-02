@@ -32,6 +32,7 @@ const corsa = "40000000-0000-4000-8000-000000000001";
 const altraCorsa = "40000000-0000-4000-8000-000000000002";
 const nonPagata = "40000000-0000-4000-8000-000000000003";
 const migrazioneIncassi = "20261201000100_incassi_autisti.sql";
+const migrazioneEmail = "20261202000100_comunicazioni_email.sql";
 const chiamante = "SET ROLE authenticated; SET request.jwt.claim.sub = '" + operatore + "'; ";
 const corse = "SET ROLE service_role; ";
 const idAutisti = "ARRAY['" + primo + "', '" + secondo + "']::uuid[]";
@@ -67,7 +68,7 @@ try {
     readFileSync("supabase/checks/preinstallazione_nuove_funzioni.sql", "utf8") + "\nROLLBACK;";
   assert.match(await sql(preinstallazione), /Prerequisiti\|public\.pazienti\|FAIL\|/);
   await sql(readFileSync("supabase/checks/fixture_nuove_funzioni.sql", "utf8"));
-  const migrazioni = readdirSync("supabase/migrations").filter((nome) => nome.endsWith(".sql") && nome !== migrazioneIncassi).sort();
+  const migrazioni = readdirSync("supabase/migrations").filter((nome) => nome.endsWith(".sql") && ![migrazioneIncassi, migrazioneEmail].includes(nome)).sort();
   for (const nome of migrazioni) {
     if (nome.startsWith("20261123000100")) {
       await sql("INSERT INTO public.autisti(id, nome, pin) VALUES ('" + primo + "', 'Primo', '910001'), ('" + secondo + "', 'Secondo', '910002'), ('" + estraneo + "', 'Estraneo', '910003');");
@@ -257,6 +258,65 @@ try {
   await assertSql(corse + incassa(contesa, primo, 160), "ricevuta_emessa");
   await assertSql("SELECT to_jsonb(r) FROM public.roma_rta_ricevute r WHERE id = '" + emessa + "';", ricevutaStorica);
   console.log("Incassi: soglie, due autisti, centrale concorrente anche legacy, permessi, ricevute nuove e storiche verificati.");
+
+  const checkEmail = readFileSync("supabase/checks/postinstallazione_comunicazioni_email.sql", "utf8");
+  assert.match(await sql(checkEmail), /\|FAIL\|/);
+  await sql(readFileSync("supabase/migrations/" + migrazioneEmail, "utf8"));
+  const esitiEmail = await sql("BEGIN READ ONLY; " + checkEmail + " ROLLBACK;");
+  assert.doesNotMatch(esitiEmail, /\|FAIL\|/);
+  assert.match(esitiEmail, /Resend e consegna\|WARNING\|/);
+  const corsaEmail = randomUUID();
+  const creaEmail = (email) => "SELECT public.roma_rta_crea_prenotazione_email('" + corsaEmail
+    + "', '" + JSON.stringify({ paziente_id: paziente, data_appuntamento: "2030-01-15", costo: 150, pagato: false })
+    + "', ARRAY[]::uuid[], '" + email + "');";
+  await assert.rejects(sql("SET ROLE authenticated; " + creaEmail("autorizzato@example.test")), /42501/);
+  await assert.rejects(sql(chiamante + creaEmail("invalida")), /23514/);
+  await assertSql("SELECT count(*) FROM public.prenotazioni WHERE id = '" + corsaEmail + "';", "0");
+  await assertSql(chiamante + creaEmail("autorizzato@example.test"), corsaEmail);
+  await assertSql(chiamante + creaEmail("altro@example.test"), corsaEmail);
+  await assertSql(chiamante + "SELECT email_alternativa FROM public.prenotazioni WHERE id = '" + corsaEmail + "';", "autorizzato@example.test");
+  const salva = (precedente) => "SELECT public.roma_rta_salva_recapiti_email('" + corsaEmail
+    + "', 'anagrafica@example.test', NULL, NULL, '" + precedente + "');";
+  await assertSql(chiamante + salva("obsoleto@example.test"), "f");
+  await assertSql(chiamante + salva("autorizzato@example.test"), "t");
+  await assertSql(chiamante + "SELECT concat_ws('|', p.email, coalesce(r.email_alternativa, 'vuota')) FROM public.pazienti p"
+    + " JOIN public.prenotazioni r ON r.paziente_id=p.id WHERE r.id='" + corsaEmail + "';", "anagrafica@example.test|vuota");
+
+  const tabellaEmail = "public.roma_rta_comunicazioni_email";
+  const hashEmail = "1".repeat(64), hashTessera = "2".repeat(64), hashScaduto = "3".repeat(64);
+  await sql(definizioniOrologio.get("roma_rta_private.numerazione_tessera()") + ";");
+  const tesseraEmail = await sql(chiamante + "INSERT INTO public.pazienti(nome, numero_tessera) VALUES ('Email sintetica', 0) RETURNING id;");
+  const versione = await sql("SELECT concat(anno_tessera, '/', numero_tessera) FROM public.pazienti WHERE id='" + tesseraEmail + "';");
+  const tentativo = (tipo, riferimento, hash, version = "", automatico = true, durata = "7 days") =>
+    "INSERT INTO " + tabellaEmail + " (id,tipo,riferimento,versione,automatico,prova,destinatario,operatore,token_hash,scade_il)"
+    + " VALUES (gen_random_uuid(),'" + tipo + "','" + riferimento + "','" + version + "'," + automatico
+    + ",false,'autorizzato@example.test','" + operatore + "','" + hash + "', now() + interval '" + durata + "');";
+  await assert.rejects(sql(chiamante + tentativo("ricevuta", emessa, hashEmail)), /42501/);
+  await sql(corse + tentativo("ricevuta", emessa, hashEmail));
+  await assert.rejects(sql(corse + tentativo("ricevuta", emessa, "4".repeat(64))), /23505/);
+  await sql(corse + tentativo("ricevuta", emessa, hashScaduto, "", false, "-1 second"));
+  const leggiEmail = (valore) => "SELECT id FROM public.roma_rta_leggi_ricevuta_email('" + valore + "');";
+  await assert.rejects(sql("SET ROLE anon; " + leggiEmail(hashEmail)), /42501/);
+  await assert.rejects(sql(chiamante + "SELECT * FROM " + tabellaEmail + ";"), /42501/);
+  await assertSql(corse + leggiEmail(hashScaduto), "");
+  await assertSql(corse + leggiEmail(hashEmail), emessa);
+  await sql(chiamante + condividi(emessa, nuovoHash));
+  await sql(corse + "UPDATE " + tabellaEmail + " SET revocato_il=now() WHERE token_hash='" + hashEmail + "';");
+  await assertSql(corse + leggiEmail(hashEmail), "");
+  await assertSql(corse + leggi(nuovoHash), emessa);
+  await sql(corse + tentativo("tessera", tesseraEmail, hashTessera, versione));
+  const leggiTessera = "SELECT nome FROM public.roma_rta_leggi_tessera_email('" + hashTessera + "');";
+  await assertSql(corse + leggiTessera, "Email sintetica");
+  await sql(corse + "UPDATE " + tabellaEmail + " SET scade_il=now() - interval '1 second' WHERE token_hash='" + hashTessera + "';");
+  await assertSql(corse + leggiTessera, "");
+  await sql(corse + "UPDATE " + tabellaEmail + " SET scade_il=now() + interval '1 day', revocato_il=now() WHERE token_hash='" + hashTessera + "';");
+  await assertSql(corse + leggiTessera, "");
+  await sql(corse + "UPDATE " + tabellaEmail + " SET revocato_il=NULL WHERE token_hash='" + hashTessera + "';");
+  await sql(corse + "UPDATE " + tabellaEmail + " SET versione = 'diversa' WHERE token_hash='" + hashTessera + "';");
+  await assertSql(corse + leggiTessera, "");
+  await assertSql("SELECT to_jsonb(r) FROM public.roma_rta_ricevute r WHERE id = '" + emessa + "';", ricevutaStorica);
+  await assertSql("SET ROLE anon; SELECT id FROM public.drive_test_isolamento;", "1");
+  console.log("Email: recapiti atomici, permessi, deduplicazione, token email indipendenti, scadenza, revoca e integrità storica verificati.");
 } finally {
   await sql("DROP DATABASE " + database + ";", "postgres");
 }

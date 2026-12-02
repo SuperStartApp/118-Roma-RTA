@@ -14,6 +14,7 @@ import ErroreCaricamento from "@/components/ErroreCaricamento";
 import { statoPrenotazione, formattaImporto } from "@/app/lib/stato-prenotazione";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import ComunicazioniEmail, { pulsanteWhatsApp } from "@/components/ComunicazioniEmail";
 import EmissioneRicevuta from "@/components/EmissioneRicevuta";
 import AvvisaAutista from "@/components/AvvisaAutista";
 import { 
@@ -226,16 +227,14 @@ function CorsaDetailContent() {
             <Phone size={18} /> Chiama Paziente ({corsa.pazienti.telefono})
           </a>
         )}
-        <button
-          onClick={inviaWhatsApp}
-          className="flex items-center justify-center gap-2 p-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow transition"
-        >
-          <MessageCircle size={18} /> Invia Dettagli & Tessera via WhatsApp
-        </button>
         {corsa.assegnazioni?.map((a: { autista_id: string; autisti: { nome: string; cognome: string; telefono?: string } | null }) => <div key={a.autista_id}>
           <span>{a.autisti?.nome} {a.autisti?.cognome}</span> <AvvisaAutista autistaId={a.autista_id} telefono={a.autisti?.telefono} />
         </div>)}
       </div>
+      <ComunicazioniEmail key={corsa.id} tipo="prenotazione" id={corsa.id} modifica invioConsentito={!corsa.annullata_il}
+        whatsapp={<button type="button" onClick={inviaWhatsApp} className={pulsanteWhatsApp}>
+          <MessageCircle size={16} aria-hidden /> Invia Dettagli & Tessera via WhatsApp
+        </button>} />
 
       {/* DETTAGLI TRATTA CON NAVIGATORE 1-TAP */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
@@ -374,7 +373,7 @@ function CorsaDetailContent() {
         </div>
       </div>
 
-        <EmissioneRicevuta key={`${corsa.id}:${corsa.incasso?.incassato_il ?? ""}`} id={corsa.id}
+        <EmissioneRicevuta email={corsa.pazienti?.email} alternativa={corsa.email_alternativa} key={`${corsa.id}:${corsa.incasso?.incassato_il ?? ""}`} id={corsa.id}
           emettibile={corsa.pagato === true && Number(corsa.incasso?.totale ?? corsa.costo) > 0 && !corsa.annullata_il && !corsa.rimborso_effettuato_il}
           importo={Number(corsa.incasso?.totale ?? corsa.costo)} metodo={corsa.incasso?.metodo ?? corsa.metodo_pagamento} dataServizio={corsa.data_appuntamento}
           intestatario={[corsa.pazienti?.nome, corsa.pazienti?.cognome].filter(Boolean).join(" ")}

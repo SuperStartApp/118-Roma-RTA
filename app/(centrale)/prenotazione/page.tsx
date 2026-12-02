@@ -1,5 +1,9 @@
 "use client";
 
+import ComunicazioniEmail, { pulsanteWhatsApp, SceltaInvioEmail } from "@/components/ComunicazioniEmail";
+import { emailValida, type DestinatarioEmail } from "@/app/lib/comunicazioni-email";
+import { inviaEmail } from "@/app/lib/email-client";
+
 import { condizioniWhatsApp } from "@/app/lib/condizioni-whatsapp";
 
 import AutistiAggiuntivi from "@/components/AutistiAggiuntivi";
@@ -34,6 +38,7 @@ function datiAnagrafici(paziente?: PazienteAnagrafica) {
     nome: paziente?.nome || "",
     cognome: paziente?.cognome || "",
     telefono: paziente?.telefono || "",
+    email: paziente?.email || "",
     data_nascita: paziente?.data_nascita || "",
     luogo_nascita: paziente?.luogo_nascita || "",
     codice_fiscale: paziente?.codice_fiscale || "",
@@ -62,7 +67,10 @@ function PrenotazioneFormContent() {
   const [ricaricaArchivio, setRicaricaArchivio] = useState(0);
   const [ricaricaAutisti, setRicaricaAutisti] = useState(0);
   const [ricaricaPaziente, setRicaricaPaziente] = useState(0);
+  const [sceltaEmail, setSceltaEmail] = useState<DestinatarioEmail | "">("");
+  const [esitoEmail, setEsitoEmail] = useState("");
   const [whatsAppUrl, setWhatsAppUrl] = useState<string | null>(null);
+  const [prenotazioneSalvata, setPrenotazioneSalvata] = useState<string | null>(null);
   const [existingPazienteId, setExistingPazienteId] = useState<string | null>(null);
   const pazienteCreatoRef = useRef<string | null>(null);
   const idNuovaCorsa = useRef<string | null>(null);
@@ -73,6 +81,8 @@ function PrenotazioneFormContent() {
     nome: "",
     cognome: "",
     telefono: "",
+    email: "",
+    email_alternativa: "",
     data_nascita: "",
     luogo_nascita: "",
     codice_fiscale: "",
@@ -208,13 +218,16 @@ function PrenotazioneFormContent() {
     setTesseraSocioInfo(null);
     setErrorePaziente(null);
     setRicercaPaziente("");
-    setFormData((prev) => ({ ...prev, ...datiAnagrafici() }));
+    setSceltaEmail("");
+    setFormData((prev) => ({ ...prev, ...datiAnagrafici(), email_alternativa: "" }));
     router.replace("/prenotazione", { scroll: false });
   };
 
   const selezionaPaziente = (id: string) => {
     pazienteCreatoRef.current = null;
     setRicercaPaziente("");
+    setSceltaEmail("");
+    setFormData((prev) => ({ ...prev, email_alternativa: "" }));
     if (id === pazienteIdFromUrl) setRicaricaPaziente((n) => n + 1);
     router.replace(`/prenotazione?paziente_id=${encodeURIComponent(id)}`, { scroll: false });
   };
@@ -275,9 +288,19 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+    const email = formData.email.trim();
+    const alternativa = formData.email_alternativa.trim();
+    if ((email && !emailValida(email)) || (alternativa && !emailValida(alternativa))) {
+      setStatusMessage({ type: "error", text: "Controlla gli indirizzi email." });
+      return;
+    }
+    const destinatario = sceltaEmail === "alternativo" ? alternativa : email;
+    setEsitoEmail("");
     setLoading(true);
     setStatusMessage(null);
     setWhatsAppUrl(null);
+    setPrenotazioneSalvata(null);
 
     try {
       let finalPazienteId = existingPazienteId || pazienteCreatoRef.current;
@@ -291,6 +314,7 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
               nome: formData.nome.trim(),
               cognome: formData.cognome.trim(),
               telefono: formData.telefono.trim() || null,
+              ...(email ? { email } : {}),
               data_nascita: formData.data_nascita || null,
               luogo_nascita: formData.luogo_nascita.trim() || null,
               codice_fiscale: formData.codice_fiscale.trim().toUpperCase() || null,
@@ -313,7 +337,8 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
 
       // Inserimento Corsa
       idNuovaCorsa.current ??= crypto.randomUUID();
-      const { error: rError } = await supabase.rpc("roma_rta_crea_prenotazione", {
+      const { error: rError } = await supabase.rpc(alternativa ? "roma_rta_crea_prenotazione_email" : "roma_rta_crea_prenotazione", {
+        ...(alternativa ? { p_email: alternativa } : {}),
         p_id: idNuovaCorsa.current,
         p_autisti: idsAutisti,
         p_dati: {
@@ -346,6 +371,7 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
       });
 
       if (rError) throw rError;
+      setPrenotazioneSalvata(idNuovaCorsa.current);
 
       // Apertura immediata di WhatsApp se c'è un recapito telefonico
       if (formData.telefono.trim()) {
@@ -359,6 +385,12 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
         text: "Servizio registrato con successo nel sistema!",
       });
 
+      if (sceltaEmail && emailValida(destinatario)) {
+        const id = idNuovaCorsa.current;
+        void inviaEmail("prenotazione", id, sceltaEmail, destinatario, true).then(setEsitoEmail);
+      }
+      setSceltaEmail("");
+
       // Reset completo e pulizia URL
       pazienteCreatoRef.current = null;
       idNuovaCorsa.current = null;
@@ -369,11 +401,10 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
       router.replace("/prenotazione");
       window.scrollTo({ top: 0, behavior: "smooth" });
 
-    } catch (error: any) {
-      console.error(error);
+    } catch {
       setStatusMessage({
         type: "error",
-        text: "Impossibile salvare la corsa: " + (error?.message || "Errore sconosciuto"),
+        text: "Impossibile salvare la corsa. Verifica i dati e riprova.",
       });
     } finally {
       setLoading(false);
@@ -426,9 +457,10 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
       </div>
 
       {/* FEEDBACK STATUS BANNER */}
+      {esitoEmail && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-950">{esitoEmail}</p>}
       {statusMessage && (
         <div
-          className={`p-4 rounded-xl text-sm font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${
+          className={`p-4 rounded-xl text-sm font-medium space-y-3 border ${
             statusMessage.type === "success"
               ? "bg-emerald-50 text-emerald-800 border-emerald-200"
               : "bg-rose-50 text-rose-800 border-rose-200"
@@ -443,17 +475,13 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
             <span>{statusMessage.text}</span>
           </div>
 
-          {whatsAppUrl && (
-            <a
-              href={whatsAppUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm shrink-0"
-            >
-              <MessageSquare size={14} />
-              <span>Riapri Notifica WhatsApp</span>
-            </a>
-          )}
+          {prenotazioneSalvata && <ComunicazioniEmail tipo="prenotazione" id={prenotazioneSalvata}
+            whatsapp={whatsAppUrl && (
+              <a href={whatsAppUrl} target="_blank" rel="noopener noreferrer" className={pulsanteWhatsApp}>
+                <MessageSquare size={16} aria-hidden />
+                <span>Riapri Notifica WhatsApp</span>
+              </a>
+            )} />}
         </div>
       )}
 
@@ -569,6 +597,22 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
                     className="w-full text-sm bg-emerald-50/40 border border-emerald-300 rounded-lg p-2.5 focus:bg-white focus:ring-2 focus:ring-emerald-600 outline-none transition font-medium"
                     required
                   />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2 sm:col-span-2 md:col-span-3">
+                  <label className="text-sm font-semibold">Email anagrafica facoltativa
+                    <input type="email" autoComplete="email" maxLength={254} name="email" readOnly={!!existingPazienteId}
+                      className="block w-full rounded-lg border border-slate-300 p-2" value={formData.email} onChange={(e) => {
+                        setSceltaEmail(""); handleChange(e);
+                      }} />
+                  </label>
+                  <label className="text-sm font-semibold">Email alternativa autorizzata per questa prenotazione
+                    <input type="email" maxLength={254} name="email_alternativa"
+                      className="block w-full rounded-lg border border-slate-300 p-2" value={formData.email_alternativa}
+                      onChange={(e) => { setSceltaEmail(""); handleChange(e); }} />
+                  </label>
+                  <SceltaInvioEmail email={formData.email.trim()} alternativa={formData.email_alternativa.trim()}
+                    scelta={sceltaEmail} onChange={setSceltaEmail} etichetta="Conferma email dopo il salvataggio, se abilitata" />
                 </div>
 
                 <details className="sm:col-span-2 md:col-span-3 rounded-lg border border-slate-200 p-3">

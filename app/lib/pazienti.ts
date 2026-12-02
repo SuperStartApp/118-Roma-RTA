@@ -5,6 +5,7 @@ export interface PazienteAnagrafica {
   nome: string;
   cognome: string;
   telefono: string | null;
+  email?: string | null;
   codice_fiscale: string | null;
   residenza: string | null;
   data_nascita?: string | null;

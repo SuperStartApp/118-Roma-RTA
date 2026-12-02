@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import ComunicazioniEmail from "@/components/ComunicazioniEmail";
 import DocumentoRicevuta from "@/components/DocumentoRicevuta";
 import InviaRicevutaWhatsApp from "@/components/InviaRicevutaWhatsApp";
 import { identificativoRicevuta, type Ricevuta } from "@/app/lib/ricevute";
@@ -40,9 +41,10 @@ export default function ArchivioRicevute() {
             <span>{formattaImporto(documento.importo)}</span>
             <Link href={`/prenotazioni/${documento.prenotazione_id}`} className="text-blue-800 underline">Prenotazione</Link>
             <button type="button" aria-expanded={aperta === documento.id} className="text-blue-800 underline"
-              onClick={() => setAperta(aperta === documento.id ? undefined : documento.id)}>PDF e condivisione</button>
+              onClick={() => setAperta(aperta === documento.id ? undefined : documento.id)}>PDF e ristampa</button>
           </div>
-          <InviaRicevutaWhatsApp id={documento.id} telefonoProposto={documento.prenotazioni?.pazienti?.telefono} />
+          <ComunicazioniEmail tipo="ricevuta" id={documento.id}
+            whatsapp={<InviaRicevutaWhatsApp id={documento.id} telefonoProposto={documento.prenotazioni?.pazienti?.telefono} />} />
           {aperta === documento.id && <DocumentoRicevuta ricevuta={documento} />}
         </li>)}
       </ul>}

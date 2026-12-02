@@ -48,6 +48,16 @@ const sezioni = [
     nota: "La conferma dell’incasso dal pannello autista NON è attiva. Gli incassi vengono registrati dalla centrale.",
   },
   {
+    titolo: "Comunicazioni email", href: "/prenotazioni",
+    passi: [
+      "Dopo il salvataggio o dalla scheda corsa, scegli Invia email accanto a WhatsApp. Verifica il destinatario proposto o alternativo e conferma. Per aggiornarli, usa Recapiti email.",
+      "Per una ricevuta già emessa, usa Invia email nella scheda della corsa o nell’Archivio ricevute. PDF e ristampa restano disponibili.",
+      "Per una tessera valida, usa Invia tessera email dalla scheda paziente o dalla schermata della tessera.",
+      "Apri Storico email per distinguere l’accettazione da parte di Resend dalla consegna. Per un nuovo invio torna su Invia email. Da Storico email puoi revocare il link associato al singolo tentativo.",
+    ],
+    nota: "In modalità Collaudo email gli invii dimostrativi vanno solo a servizi@romarta.it e gli automatici sono sospesi. Se gli invii sono sospesi, puoi comunque consultare lo storico. Ricevute e tessere già emesse mantengono la loro numerazione.",
+  },
+  {
     titolo: "Report e statistiche", href: "/report",
     passi: [
       "Scegli l’intervallo e premi Filtra Risultati. Azzera filtri ricarica tutto lo storico disponibile.",

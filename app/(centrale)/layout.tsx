@@ -4,6 +4,7 @@ import React, { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import AccessoCentrale, { PulsanteLogout } from "@/components/AccessoCentrale";
+import { ConfigurazioneComunicazioni } from "@/components/ComunicazioniEmail";
 import {
   Home,
   PlusCircle,
@@ -151,6 +152,8 @@ function Navbar() {
 
 export default function LayoutCentrale({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<div className="p-6 text-center text-sm text-slate-600">Verifica accesso alla centrale...</div>}>
-    <AccessoCentrale><Navbar /><main className="flex-1 w-full pb-24 xl:pb-8">{children}</main></AccessoCentrale>
+    <AccessoCentrale><Navbar /><main className="flex-1 w-full pb-24 xl:pb-8">
+      <ConfigurazioneComunicazioni>{children}</ConfigurazioneComunicazioni>
+    </main></AccessoCentrale>
   </Suspense>;
 }

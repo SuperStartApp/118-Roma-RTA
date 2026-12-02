@@ -69,6 +69,7 @@ test("B: fallisce la corsa, ma il tentativo successivo riutilizza il paziente cr
   const save = named(file, "handleSubmit", {
     formData: { ...initial, nome: "Mario", cognome: "Rossi", telefono: "3331111111" },
     initialFormState: initial, existingPazienteId: null, pazienteCreatoRef: ref, idNuovaCorsa, crypto: { randomUUID: () => "corsa-sintetica" }, supabase,
+    loading: false, sceltaEmail: '', setSceltaEmail: noop, setEsitoEmail: noop, setPrenotazioneSalvata: noop,
     setLoading: noop, setStatusMessage: noop, setWhatsAppUrl: noop, setExistingPazienteId: noop,
     idsAutisti: [], setAutistiExtra: noop, setFormData: noop, setTesseraSocioInfo: noop, router: { replace: noop },
     window: { open: noop, scrollTo: noop }, generaMessaggioWhatsApp: () => "https://example.test",
@@ -158,9 +159,12 @@ test("I: letture fallite producono un errore distinto dall’elenco vuoto", asyn
   }
 });
 
-test("Guida: sei sezioni, collegamenti validi e informazioni sulle funzioni inattive", () => {
+test("Guida: collegamenti validi, comunicazioni email e informazioni sulle funzioni inattive", () => {
   const sections = named("app/(centrale)/guida/page.tsx", "sezioni");
-  assert.equal(sections.length, 6);
+  assert.equal(sections.length, 7);
+  const email = sections.find((section) => section.titolo === "Comunicazioni email");
+  assert.ok(email?.passi.some((passo) => passo.includes("Storico email")));
+  assert.match(email?.nota ?? "", /servizi@romarta\.it.*automatici sono sospesi/);
   for (const section of sections) {
     assert.ok(fs.existsSync(`app/(centrale)${section.href}/page.tsx`));
     assert.ok(section.passi.length >= 2);

@@ -3,14 +3,18 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import DocumentoRicevuta from "./DocumentoRicevuta";
+import ComunicazioniEmail, { SceltaInvioEmail } from "./ComunicazioniEmail";
+import { emailValida, type DestinatarioEmail } from "@/app/lib/comunicazioni-email";
+import { inviaEmail } from "@/app/lib/email-client";
 import InviaRicevutaWhatsApp from "./InviaRicevutaWhatsApp";
 import { supabase } from "@/app/lib/supabase";
 import { causaliRicevuta, creaPdfRicevuta, type EmittenteRicevuta, type Ricevuta } from "@/app/lib/ricevute";
 import { formattaImporto } from "@/app/lib/stato-prenotazione";
 
-export default function EmissioneRicevuta({ id, emettibile, importo, metodo, dataServizio, intestatario, telefonoProposto }: {
+export default function EmissioneRicevuta({ id, emettibile, importo, metodo, dataServizio, intestatario, telefonoProposto, email, alternativa }: {
   id: string; emettibile: boolean; importo: number; metodo: string | null; dataServizio: string; intestatario: string;
   telefonoProposto?: string | null;
+  email?: string | null; alternativa?: string | null;
 }) {
   const [ricevuta, setRicevuta] = useState<Ricevuta | null>(null);
   type Config = { emissione_attiva: boolean; serie: string; emittente: EmittenteRicevuta };
@@ -20,7 +24,11 @@ export default function EmissioneRicevuta({ id, emettibile, importo, metodo, dat
   const [aperta, setAperta] = useState(false);
   const [anteprima, setAnteprima] = useState("");
   const [occupato, setOccupato] = useState(false);
+  const [sceltaEmail, setSceltaEmail] = useState<{ destinatario: DestinatarioEmail; indirizzo: string }>();
+  const [esitoEmail, setEsitoEmail] = useState("");
   const [errore, setErrore] = useState("");
+  const destinatarioSelezionato = sceltaEmail?.indirizzo === (sceltaEmail?.destinatario === "alternativo" ? alternativa : email)
+    ? sceltaEmail : undefined;
   const dettagli = { data_nascita: bozza.data_nascita || null, luogo_nascita: bozza.luogo_nascita.trim(),
     citta: bozza.citta.trim(), cap: bozza.cap.trim(), descrizione: bozza.causale === "Altro" ? bozza.descrizione.trim() : null };
 
@@ -76,6 +84,10 @@ export default function EmissioneRicevuta({ id, emettibile, importo, metodo, dat
       if (documento.error) throw documento.error;
       setRicevuta(documento.data);
       setAnteprima("");
+      if (destinatarioSelezionato) {
+        void inviaEmail("ricevuta", documento.data.id, destinatarioSelezionato.destinatario, destinatarioSelezionato.indirizzo, true)
+          .then(setEsitoEmail);
+      }
     } catch {
       setErrore("Esito dell’emissione non disponibile. Ricarica la prenotazione per verificare l’archivio.");
     } finally {
@@ -105,7 +117,8 @@ export default function EmissioneRicevuta({ id, emettibile, importo, metodo, dat
     </div>
     {ricevuta ? <>
       <DocumentoRicevuta ricevuta={ricevuta} />
-      <InviaRicevutaWhatsApp key={ricevuta.id} id={ricevuta.id} telefonoProposto={telefonoProposto} />
+      <ComunicazioniEmail key={ricevuta.id} tipo="ricevuta" id={ricevuta.id}
+        whatsapp={<InviaRicevutaWhatsApp id={ricevuta.id} telefonoProposto={telefonoProposto} />} />
     </> : emettibile && config && (aperta
       ? <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void generaAnteprima(); }}>
         <fieldset disabled={occupato} className="grid gap-2 sm:grid-cols-2">
@@ -126,6 +139,12 @@ export default function EmissioneRicevuta({ id, emettibile, importo, metodo, dat
               onChange={(event) => aggiorna("descrizione", event.target.value)} />
           </label>}
         </fieldset>
+        {config.emissione_attiva && <SceltaInvioEmail email={email} alternativa={alternativa}
+          scelta={destinatarioSelezionato?.destinatario ?? ""}
+          onChange={(destinatario) => {
+            const indirizzo = destinatario === "alternativo" ? alternativa : email;
+            setSceltaEmail(destinatario && emailValida(indirizzo) ? { destinatario, indirizzo } : undefined);
+          }} etichetta="Invia email dopo l’emissione definitiva, se abilitata" />}
         <p className="text-sm">Importo incassato {formattaImporto(importo)}{metodo && ` · ${metodo}`}{config.serie && ` · Serie ${config.serie}`}</p>
         <div className="flex flex-wrap gap-3">
           <button type="submit" disabled={occupato || !bozza.intestatario.trim() || !bozza.causale || (bozza.causale === "Altro" && !bozza.descrizione.trim())}
@@ -137,6 +156,7 @@ export default function EmissioneRicevuta({ id, emettibile, importo, metodo, dat
         {!config.emissione_attiva && <p className="text-sm text-slate-600">Emissione definitiva sospesa in attesa della conferma fiscale.</p>}
       </form>
       : <button type="button" onClick={() => setAperta(true)} className="text-sm font-semibold text-blue-800 underline">Prepara ricevuta</button>)}
+    {esitoEmail && <p role="status">{esitoEmail}</p>}
     {errore && <p role="alert" className="text-sm text-red-700">{errore}</p>}
   </section>;
 }

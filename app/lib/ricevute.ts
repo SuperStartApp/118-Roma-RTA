@@ -41,7 +41,7 @@ export type Ricevuta = DatiRicevuta & {
   emessa_il: string;
 };
 
-export function identificativoRicevuta(ricevuta: Ricevuta) {
+export function identificativoRicevuta(ricevuta: Pick<Ricevuta, "serie" | "numero" | "anno">) {
   return [ricevuta.serie, `${formattaNumero(ricevuta.numero)}/${ricevuta.anno}`].filter(Boolean).join(" ");
 }
 

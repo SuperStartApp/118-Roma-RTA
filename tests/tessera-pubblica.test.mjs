@@ -106,6 +106,7 @@ test("Layout: pubblico indipendente da Auth e navigazione, centrale sempre prote
   const Root = carica("app/layout.tsx", { "next/font/google": { Inter: () => ({ className: "font" }) }, "./globals.css": {} }).default;
   const Public = carica("app/tessera-pubblica/layout.tsx").default;
   const Private = carica("app/(centrale)/layout.tsx", {
+    "@/components/ComunicazioniEmail": { ConfigurazioneComunicazioni: ({ children }) => children },
     "next/navigation": { usePathname: () => "/tessera/id" },
     "@/components/AccessoCentrale": { __esModule: true, default: () => React.createElement("p", null, "Accesso richiesto"), PulsanteLogout: () => null },
     "next/link": { __esModule: true, default: () => null },
@@ -136,10 +137,11 @@ test("Errori RPC: autorizzazione, input e concorrenza gestiti senza dettagli SQL
     }
   }
 });
-test("Confine pubblico: unica RPC limitata, segreto solo nel modulo server-only", () => {
+test("Confine pubblico: RPC limitate ai documenti condivisi, segreto solo nel modulo server-only", () => {
   const route = fs.readFileSync("app/api/tessera-pubblica/route.ts", "utf8");
   assert.ok(!/\.from\s*\(/.test(route));
-  assert.equal([...route.matchAll(/\.rpc\s*\(/g)].length, 1);
+  assert.deepEqual([...route.matchAll(/\.rpc\("([^"]+)"/g)].map((match) => match[1]),
+    ["roma_rta_leggi_tessera", "roma_rta_leggi_tessera_email"]);
   assert.ok(route.includes('rpc("roma_rta_leggi_tessera"'));
   const server = fs.readFileSync("app/lib/supabase-server.ts", "utf8");
   assert.ok(server.includes('import "server-only"'));
@@ -311,6 +313,7 @@ test("Pagina tessera interna: parametro UUID esatto, parametro 8 senza query paz
       "@/app/lib/supabase": { supabase: { from: name => { assert.equal(name, "pazienti"); return query; } } },
       "@/app/lib/id-paziente": ids, "@/app/lib/associazione": { associazione },
       "@/components/ErroreCaricamento": { __esModule: true, default: () => null },
+      "@/components/ComunicazioniEmail": { __esModule: true, default: () => null },
       "next/navigation": { useParams: () => ({ id }) },
     }).default;
     renderToStaticMarkup(React.createElement(Page)); for (const effect of effects) effect();
