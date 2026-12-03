@@ -15,7 +15,7 @@ const sezioni = [
     titolo: "Pazienti e tessere", href: "/pazienti",
     passi: [
       "Cerca per nome, cognome, telefono o codice fiscale. Usa Modifica per aggiornare l’anagrafica.",
-      "Per il tesseramento inserisci il numero oppure usa Assegna Prossimo N°. Verifica l’anno e salva la scheda.",
+      "Per emettere una tessera, scegli Assegna al salvataggio e salva la scheda. Il gestionale assegna numero progressivo e anno.",
       "Apri Tessera dalla centrale autenticata per stamparla o salvarla in PDF. Per il cliente usa Invia tessera WhatsApp, poi Apri WhatsApp e invia tessera.",
     ],
     nota: "Il nuovo link personale scade il 31 dicembre dell’anno associativo e sostituisce il precedente; Revoca link lo disabilita. Richiede la migrazione SQL dedicata. I vecchi link con ID restano riservati alla centrale.",

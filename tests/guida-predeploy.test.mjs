@@ -209,3 +209,40 @@ test("Endpoint incasso: origine, sessione e parametri verificati; solo la RPC re
     p_id: id, p_metodo: "Carta", p_atteso: 130, p_autista: sessione.autista_id,
   }]);
 });
+
+test("Modifica paziente: il peso numerico non blocca l'emissione della tessera", async () => {
+  const file = "app/(centrale)/pazienti/page.tsx";
+  let formPaziente;
+  const paziente = { id: "paziente-demo", nome: "Mario", cognome: "Rossi", peso_approssimativo: 95 };
+  named(file, "apriModifica", {
+    setErroreSalvataggio: noop, setSceltaEmail: noop, setIsNuovoPaziente: noop,
+    setFormPaziente: (form) => { formPaziente = form; }, setModalAperto: noop,
+  })(paziente);
+  assert.equal(formPaziente.peso_approssimativo, "95");
+  formPaziente.numero_tessera = "auto";
+
+  const stati = [];
+  let payload, esito, aggiornati, errore;
+  const query = {
+    update: (dati) => { payload = dati; return query; },
+    eq: () => query,
+    select: () => query,
+    abortSignal: () => query,
+    single: async () => ({ data: { ...paziente, numero_tessera: 700, anno_tessera: 2026 }, error: null }),
+  };
+  await named(file, "handleSalvaPaziente", {
+    AbortController, setTimeout, clearTimeout, formPaziente, salvataggioInCorso: false,
+    isNuovoPaziente: false, sceltaEmail: "", formattaNumero: String, supabase: { from: () => query },
+    setSalvataggioInCorso: (value) => stati.push(value), setErroreSalvataggio: (value) => { errore = value; },
+    setEsitoEmail: noop, setEsitoSalvataggio: (value) => { esito = value; }, setModalAperto: noop,
+    setPazienti: (update) => { aggiornati = update([{ ...paziente, totaleCorse: 3 }]); },
+  })({ preventDefault: noop });
+
+  assert.equal(payload.numero_tessera, 0);
+  assert.equal(payload.peso_approssimativo, "95");
+  assert.deepEqual(stati, [true, false]);
+  assert.equal(errore, "");
+  assert.match(esito, /700.*2026/);
+  assert.equal(aggiornati[0].numero_tessera, 700);
+  assert.equal(aggiornati[0].totaleCorse, 3);
+});

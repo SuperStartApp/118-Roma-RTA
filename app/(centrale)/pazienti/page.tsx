@@ -41,7 +41,7 @@ interface PazienteConStorico {
   residenza: string | null;
   data_nascita?: string | null;
   luogo_nascita?: string | null;
-  peso_approssimativo?: string | null;
+  peso_approssimativo?: string | number | null;
   patologia: string | null;
   numero_tessera?: number | null;
   anno_tessera?: number | null;
@@ -62,6 +62,8 @@ export default function PazientiPage() {
   const [modalAperto, setModalAperto] = useState(false);
   const [isNuovoPaziente, setIsNuovoPaziente] = useState(false);
   const [salvataggioInCorso, setSalvataggioInCorso] = useState(false);
+  const [erroreSalvataggio, setErroreSalvataggio] = useState("");
+  const [esitoSalvataggio, setEsitoSalvataggio] = useState("");
   const [formPaziente, setFormPaziente] = useState<any>({
     id: "",
     nome: "",
@@ -86,17 +88,13 @@ export default function PazientiPage() {
     setLoading(true);
     setErroreCaricamento(null);
     try {
-      // 1. Carica pazienti
-      const { data: pazList, error: pErr } = await caricaPazienti();
-
+      const [{ data: pazList, error: pErr }, { data: corseList, error: cErr }] = await Promise.all([
+        caricaPazienti(),
+        supabase.from("prenotazioni")
+          .select("paziente_id, data_appuntamento, annullata_il")
+          .order("data_appuntamento", { ascending: false }),
+      ]);
       if (pErr) throw pErr;
-
-      // 2. Carica prenotazioni per contatore corse
-      const { data: corseList, error: cErr } = await supabase
-        .from("prenotazioni")
-        .select("paziente_id, data_appuntamento, annullata_il")
-        .order("data_appuntamento", { ascending: false });
-
       if (cErr) throw cErr;
 
       const corseMap: Record<string, { count: number; cancelled: number; lastDate: string | null }> = {};
@@ -128,6 +126,7 @@ export default function PazientiPage() {
 
   // APRI MODAL MODIFICA
   const apriModifica = (p: PazienteConStorico) => {
+    setErroreSalvataggio("");
     setSceltaEmail("");
     setIsNuovoPaziente(false);
     setFormPaziente({
@@ -141,7 +140,7 @@ export default function PazientiPage() {
       residenza: p.residenza || "",
       data_nascita: p.data_nascita || "",
       luogo_nascita: p.luogo_nascita || "",
-      peso_approssimativo: p.peso_approssimativo || "",
+      peso_approssimativo: String(p.peso_approssimativo ?? ""),
       patologia: p.patologia || "",
       numero_tessera: p.numero_tessera || "",
       anno_tessera: p.anno_tessera ?? ""
@@ -151,6 +150,7 @@ export default function PazientiPage() {
 
   // APRI MODAL NUOVO PAZIENTE
   const apriNuovo = () => {
+    setErroreSalvataggio("");
     setSceltaEmail("");
     setIsNuovoPaziente(true);
     setFormPaziente({
@@ -176,47 +176,62 @@ export default function PazientiPage() {
   const handleSalvaPaziente = async (e: React.FormEvent) => {
     e.preventDefault();
     if (salvataggioInCorso) return;
+    setErroreSalvataggio("");
     const email = formPaziente.email.trim();
     if (email && !emailValida(email)) {
-      alert("Controlla l’indirizzo email.");
+      setErroreSalvataggio("Controlla l'indirizzo email.");
       return;
     }
+    const emettiTessera = formPaziente.numero_tessera === "auto";
     setEsitoEmail("");
+    setEsitoSalvataggio("");
     setSalvataggioInCorso(true);
 
-    const payload = {
-      nome: formPaziente.nome.trim(),
-      cognome: formPaziente.cognome.trim(),
-      telefono: formPaziente.telefono.trim() || null,
-      ...((email || null) !== formPaziente.emailOriginale ? { email: email || null } : {}),
-      codice_fiscale: formPaziente.codice_fiscale.trim().toUpperCase() || null,
-      residenza: formPaziente.residenza.trim() || null,
-      data_nascita: formPaziente.data_nascita || null,
-      luogo_nascita: formPaziente.luogo_nascita.trim() || null,
-      peso_approssimativo: formPaziente.peso_approssimativo.trim() || null,
-      patologia: formPaziente.patologia.trim() || null,
-      ...(formPaziente.numero_tessera === "auto" ? { numero_tessera: 0 } : {}),
-    };
-
+    const richiesta = new AbortController();
+    const timeout = setTimeout(() => richiesta.abort(), 15000);
     try {
+      const payload = {
+        nome: formPaziente.nome.trim(),
+        cognome: formPaziente.cognome.trim(),
+        telefono: formPaziente.telefono.trim() || null,
+        ...((email || null) !== formPaziente.emailOriginale ? { email: email || null } : {}),
+        codice_fiscale: formPaziente.codice_fiscale.trim().toUpperCase() || null,
+        residenza: formPaziente.residenza.trim() || null,
+        data_nascita: formPaziente.data_nascita || null,
+        luogo_nascita: formPaziente.luogo_nascita.trim() || null,
+        peso_approssimativo: formPaziente.peso_approssimativo.trim() || null,
+        patologia: formPaziente.patologia.trim() || null,
+        ...(emettiTessera ? { numero_tessera: 0 } : {}),
+      };
+
       const salvataggio = isNuovoPaziente ? supabase.from("pazienti").insert([payload])
         : supabase.from("pazienti").update(payload).eq("id", formPaziente.id);
-      if (formPaziente.numero_tessera === "auto" && sceltaEmail && emailValida(email)) {
-        const { data, error } = await salvataggio.select("id,numero_tessera,anno_tessera").single();
-        if (error) throw error;
-        if (data.numero_tessera && data.anno_tessera) {
-          void inviaEmail("tessera", data.id, sceltaEmail, email, true).then(setEsitoEmail);
-        }
-      } else {
-        const { error } = await salvataggio;
-        if (error) throw error;
-      }
+      const { data: salvato, error } = await salvataggio.select("*").abortSignal(richiesta.signal).single();
+      if (error) throw error;
+
+      setPazienti((precedenti) => {
+        const esistente = precedenti.find((p) => p.id === salvato.id);
+        const aggiornato = { ...esistente, ...salvato, totaleCorse: esistente?.totaleCorse ?? 0,
+          corseAnnullate: esistente?.corseAnnullate ?? 0, ultimaCorsa: esistente?.ultimaCorsa ?? null };
+        return [...precedenti.filter((p) => p.id !== salvato.id), aggiornato]
+          .sort((a, b) => a.cognome.localeCompare(b.cognome, "it"));
+      });
 
       setModalAperto(false);
-      fetchPazientiEStorico();
+      if (emettiTessera) {
+        if (salvato.numero_tessera && salvato.anno_tessera) {
+          setEsitoSalvataggio("Tessera n. " + formattaNumero(salvato.numero_tessera) + " assegnata per il " + salvato.anno_tessera + ".");
+          if (sceltaEmail) void inviaEmail("tessera", salvato.id, sceltaEmail, email, true).then(setEsitoEmail);
+        } else {
+          setEsitoSalvataggio("Scheda salvata. Il database non ha assegnato la tessera.");
+        }
+      }
     } catch {
-      alert("Impossibile confermare il salvataggio. Verifica la scheda paziente.");
+      setErroreSalvataggio(richiesta.signal.aborted
+        ? "Il database non ha risposto in tempo. Verifica nella rubrica se la scheda è stata salvata prima di riprovare."
+        : "Impossibile confermare il salvataggio. Verifica la scheda paziente e riprova.");
     } finally {
+      clearTimeout(timeout);
       setSalvataggioInCorso(false);
     }
   };
@@ -264,6 +279,7 @@ export default function PazientiPage() {
   return (
     <div className="min-h-screen bg-slate-50 py-6 px-4 md:px-8">
       <div className="max-w-6xl mx-auto space-y-6">
+        {esitoSalvataggio && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-950">{esitoSalvataggio}</p>}
         {esitoEmail && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-950">{esitoEmail}</p>}
         
         {/* INTESTAZIONE */}
@@ -424,6 +440,7 @@ export default function PazientiPage() {
                       {haTessera && idPazienteValido(p.id) && (
                         <Link
                           href={linkTesseraInterna(p)}
+                          prefetch={false}
                           target="_blank"
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-xs font-bold transition"
                           title="Vedi Tessera Ufficiale"
@@ -583,6 +600,7 @@ export default function PazientiPage() {
                   {!formPaziente.numero_tessera && (
                     <button
                       type="button"
+                      disabled={salvataggioInCorso}
                       onClick={() => setFormPaziente({ ...formPaziente, numero_tessera: "auto" })}
                       className="text-[11px] font-bold text-amber-800 bg-amber-200/60 hover:bg-amber-200 px-2.5 py-1 rounded-lg transition"
                     >
@@ -604,7 +622,9 @@ export default function PazientiPage() {
                     <label className="text-[10px] font-bold text-amber-800 uppercase block mb-0.5">Anno Validità</label>
                     <input
                       readOnly
-                      value={formPaziente.numero_tessera === "auto" ? "Automatico" : formPaziente.anno_tessera}
+                      value={formPaziente.numero_tessera === "auto"
+                        ? new Intl.DateTimeFormat("it-IT", { year: "numeric", timeZone: "Europe/Rome" }).format(new Date())
+                        : formPaziente.anno_tessera}
                       className="w-full bg-white border border-amber-200 rounded-xl p-2 text-xs font-bold font-mono outline-none"
                     />
                   </div>
@@ -614,6 +634,7 @@ export default function PazientiPage() {
               {formPaziente.numero_tessera === "auto" && <SceltaInvioEmail email={formPaziente.email.trim()}
                 scelta={sceltaEmail} onChange={setSceltaEmail} etichetta="Invia email dopo l’emissione della tessera, se abilitata" />}
 
+              {erroreSalvataggio && <p role="alert" className="text-sm font-semibold text-red-700">{erroreSalvataggio}</p>}
               {/* Pulsanti Modal */}
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
