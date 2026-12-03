@@ -25,7 +25,7 @@ Lo schema privato mantiene i GRANT della fase 1: authenticated ha USAGE ma non C
 | Funzione trigger | EXECUTE diretto negato | EXECUTE diretto negato | EXECUTE diretto negato |
 
 BYPASSRLS non sostituisce ACL e USAGE. La service_role resta comunque una credenziale amministrativa ampia per il progetto: le altre tabelle possono gia avere GRANT a quel ruolo. Nessun privilegio globale viene cambiato qui.
-Il solo punto di lettura pubblica e app/api/tessera-pubblica/route.ts: una RPC roma_rta_leggi_tessera(hash), nessun from/select generico. La risposta HTTP filtra di nuovo i sei campi previsti. Il client privato server-only e separato dal client gestionale e non riceve cookie/JWT utente. Nessun riferimento alla chiave privata nei moduli client.
+Il solo punto di lettura pubblica e app/api/tessera-pubblica/route.ts: le RPC roma_rta_leggi_tessera(hash) e roma_rta_leggi_tessera_email(hash), nessun from/select generico. La risposta HTTP filtra di nuovo i campi della tessera, incluso il codice fiscale del socio. Il client privato server-only e separato dal client gestionale e non riceve cookie/JWT utente. Nessun riferimento alla chiave privata nei moduli client.
 
 ## Concorrenza, trigger e limiti
 

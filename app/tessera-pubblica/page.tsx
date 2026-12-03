@@ -32,7 +32,7 @@ export default function TesseraPubblica() {
   }, [tentativo]);
   if (!loading && !errore && tessera) return <TesseraAssociativa variante="pubblica" dati={{
     nome: tessera.nome, cognome: tessera.cognome, numero: tessera.numero, anno: tessera.anno,
-    emissione: tessera.emissione, scadenza: tessera.scadenza,
+    emissione: tessera.emissione, scadenza: tessera.scadenza, codiceFiscale: tessera.codiceFiscale,
   }} />;
   return <div className="min-h-screen bg-slate-100 p-5 sm:p-10">
     <section className="mx-auto max-w-xl rounded-2xl border-t-4 border-blue-900 bg-white p-6 shadow">

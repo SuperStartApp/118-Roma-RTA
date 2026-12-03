@@ -7,7 +7,7 @@ import { associazione } from "@/app/lib/associazione";
 
 export type DatiTessera = {
   nome: string; cognome: string; numero: string | number | null;
-  anno: number | null; emissione: string | null; scadenza: string | null;
+  anno: number | null; emissione: string | null; scadenza: string | null; codiceFiscale?: string | null;
 };
 type Props = { dati: DatiTessera } & (
   | { variante: "pubblica" }
@@ -24,6 +24,7 @@ function formattaData(value?: string | null) {
 export default function TesseraAssociativa(props: Props) {
   const { dati } = props;
   const annoTessera = dati.anno;
+  const codiceFiscale = props.variante === "interna" ? props.dettagliRiservati.codiceFiscale : dati.codiceFiscale;
   const dataRilascio = formattaData(dati.emissione);
   return (
     <div data-stampa-tessera className="rta-tessera-page min-h-screen bg-slate-100 px-4 py-6 sm:py-10">
@@ -58,9 +59,9 @@ export default function TesseraAssociativa(props: Props) {
             <div><dt className="text-xs font-semibold text-slate-600">Scadenza</dt><dd className="mt-1 font-semibold">{formattaData(dati.scadenza)}</dd></div>
             {props.variante === "interna" && <div><dt className="text-xs font-semibold text-slate-600">Data di nascita</dt><dd className="mt-1 font-semibold">{formattaData(props.dettagliRiservati.dataNascita)}</dd></div>}
           </dl>
-          {props.variante === "interna" && <div className="mt-5 border-t border-blue-200 pt-4">
+          {(props.variante === "interna" || codiceFiscale) && <div className="mt-5 border-t border-blue-200 pt-4">
             <p className="text-xs font-semibold text-slate-600">Codice fiscale</p>
-            <p className="mt-1 break-all font-mono text-sm font-semibold tracking-wider text-blue-950">{props.dettagliRiservati.codiceFiscale?.toUpperCase() || "Non disponibile"}</p>
+            <p className="mt-1 break-all font-mono text-sm font-semibold tracking-wider text-blue-950">{codiceFiscale?.toUpperCase() || "Non disponibile"}</p>
           </div>}
         </section>
 

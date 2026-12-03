@@ -200,7 +200,7 @@ test("Link email sintetici: le API aprono solo il documento restituito per hash"
   const hash = "1".repeat(64);
   for (const [percorso, funzione, documento] of [
     ["ricevuta-condivisa", "roma_rta_leggi_ricevuta_email", { numero: 12 }],
-    ["tessera-pubblica", "roma_rta_leggi_tessera_email", { nome: "Sintetico", numero: 42, codice_fiscale: "RISERVATO" }],
+    ["tessera-pubblica", "roma_rta_leggi_tessera_email", { nome: "Sintetico", numero: 42, codice_fiscale: "CF-SINTETICO", patologia: "RISERVATO" }],
   ]) {
     const chiamate = [];
     let attivo = true;
@@ -221,7 +221,9 @@ test("Link email sintetici: le API aprono solo il documento restituito per hash"
     const valido = await post(token);
     assert.equal(valido.status, 200);
     assert.match(valido.headers.get("cache-control"), /no-store/);
-    assert.doesNotMatch(await valido.text(), /RISERVATO/);
+    const corpo = await valido.text();
+    assert.doesNotMatch(corpo, /RISERVATO/);
+    if (percorso === "tessera-pubblica") assert.equal(JSON.parse(corpo).tessera.codiceFiscale, "CF-SINTETICO");
     assert.deepEqual(chiamate.at(-1), [funzione, hash]);
     attivo = false;
     assert.equal((await post(token)).status, 404);

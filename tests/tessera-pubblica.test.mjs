@@ -46,12 +46,13 @@ test("API pubblica: sconosciuto/revocato/scaduto senza dati; errore RPC distinto
 });
 test("API pubblica: passa solo hash alla RPC e filtra i campi HTTP", async () => {
   const token = tokens.nuovoToken(); let args;
-  const api = carica("app/api/tessera-pubblica/route.ts", { "@/app/lib/tessera-token": tokens, "@/app/lib/supabase-server": { createSupabaseServerClient: () => ({ rpc: async (...input) => { args = input; return { data: [{ nome: "Mario", cognome: "Rossi", numero: "501", anno: 2026, emissione: null, scadenza: "2026-12-31", codice_fiscale: "SEGRETO", paziente_id: "SEGRETO", patologia: "SEGRETO" }], error: null }; } }) } });
+  const api = carica("app/api/tessera-pubblica/route.ts", { "@/app/lib/tessera-token": tokens, "@/app/lib/supabase-server": { createSupabaseServerClient: () => ({ rpc: async (...input) => { args = input; return { data: [{ nome: "Mario", cognome: "Rossi", numero: "501", anno: 2026, emissione: null, scadenza: "2026-12-31", codice_fiscale: "CF-SINTETICO", paziente_id: "SEGRETO", patologia: "SEGRETO" }], error: null }; } }) } });
   const response = await api.POST(post({ token, pazienteId: "altro-paziente" }));
   assert.equal(response.status, 200);
   assert.equal(args[0], "roma_rta_leggi_tessera"); assert.equal(args[1].p_hash, tokens.hashToken(token));
   const body = await response.text(); assert.ok(!body.includes("SEGRETO")); assert.ok(!body.includes(token));
-  assert.deepEqual(Object.keys(JSON.parse(body).tessera).sort(), ["anno", "cognome", "emissione", "nome", "numero", "scadenza"]);
+  assert.deepEqual(Object.keys(JSON.parse(body).tessera).sort(), ["anno", "codiceFiscale", "cognome", "emissione", "nome", "numero", "scadenza"]);
+  assert.equal(JSON.parse(body).tessera.codiceFiscale, "CF-SINTETICO");
 });
 function gestione({ user = true, allowed = true, rpcError = false } = {}) {
   const calls = [];
@@ -327,9 +328,10 @@ test("Grafica condivisa: loghi locali, istituzione e campi tessera senza anagraf
   const React = require("react"), { renderToStaticMarkup } = require("react-dom/server");
   const dati = { nome: "Mario", cognome: "Rossi", numero: "8", anno: 2026, emissione: "2026-11-09", scadenza: "2026-12-31", codice_fiscale: "SEGRETO", data_nascita: "1900-01-01" };
   // Anche dettagli riservati accidentalmente aggiunti non sono renderizzati nella variante pubblica.
-  const publicHtml = renderToStaticMarkup(React.createElement(documento.default, { variante: "pubblica", dati, dettagliRiservati: { codiceFiscale: "SEGRETO", dataNascita: "1900-01-01" } }));
+  const publicHtml = renderToStaticMarkup(React.createElement(documento.default, { variante: "pubblica", dati: { ...dati, codiceFiscale: "cf-sintetico" }, dettagliRiservati: { codiceFiscale: "SEGRETO", dataNascita: "1900-01-01" } }));
   for (const value of ["Socio sostenitore", "Anno associativo", "09/11/2026", "31/12/2026", "Mario", "Rossi", datiAssociazione.denominazioneCompleta, datiAssociazione.indirizzo, datiAssociazione.logoRta, datiAssociazione.logoRegione, "Stampa / Salva tessera PDF", "data-stampa-tessera", "data-no-stampa"]) assert.ok(publicHtml.includes(value), value);
-  assert.ok(!/SEGRETO|Data di nascita|Codice fiscale|<nav|AccessoCentrale/.test(publicHtml));
+  assert.ok(!/SEGRETO|Data di nascita|<nav|AccessoCentrale/.test(publicHtml));
+  assert.match(publicHtml, /Codice fiscale.*CF-SINTETICO/);
   for (const asset of [datiAssociazione.logoRta, datiAssociazione.logoRegione]) assert.ok(fs.existsSync("public" + asset));
   const privateHtml = renderToStaticMarkup(React.createElement(documento.default, { variante: "interna", dati, dettagliRiservati: { codiceFiscale: "SEGRETO", dataNascita: "1900-01-01" } }));
   assert.ok(privateHtml.includes("SEGRETO")); assert.ok(privateHtml.includes("Data di nascita"));

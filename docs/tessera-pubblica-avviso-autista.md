@@ -13,7 +13,7 @@ La pagina pubblica diventa utilizzabile solo dopo preparazione e collaudo del da
 - Il token viaggia nel frammento URL, viene rimosso dalla barra e passato in POST al backend. Ricaricando occorre riaprire il messaggio originale.
 - Validita: fino a tutto il 31 dicembre dell'anno associativo; termine esclusivo al primo gennaio successivo, ore 00:00 Europe/Rome. Nessun limite di 30 giorni.
 - La modifica del numero/anno revoca il link con un trigger dedicato, anche se poi si ripristinano i valori precedenti.
-- Output: nome, cognome, numero, anno, emissione e scadenza associativa. Niente codice fiscale, data di nascita, ID, dati sanitari o trasporti.
+- Output: nome, cognome, numero, anno, emissione e scadenza associativa. Include il codice fiscale del socio se presente. Esclude data di nascita, ID, dati sanitari o trasporti.
 - Token non valido/revocato/scaduto: stessa risposta 404 senza dati. Problema tecnico/configurazione: 503.
 - Risposte API no-store, pagina senza indicizzazione e referrer. Nessun token nei log applicativi. Evitare log dei body POST e strumenti analitici che catturino frammenti, DOM o messaggi.
 - Chi riceve il link puo leggere la tessera. Revoca e scadenza non cancellano dati o PDF gia scaricati.

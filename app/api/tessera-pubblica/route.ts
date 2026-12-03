@@ -18,6 +18,6 @@ export async function POST(request: Request) {
     const tessera = (data?.[0] ?? documentoEmail?.data?.[0]);
     if (!tessera) return risposta({ errore: "Collegamento non disponibile o scaduto. Contatta la centrale." }, 404);
     // Proiezione esplicita anche sul confine HTTP.
-    return risposta({ tessera: { nome: tessera.nome, cognome: tessera.cognome, numero: tessera.numero, anno: tessera.anno, emissione: tessera.emissione, scadenza: tessera.scadenza } }, 200);
+    return risposta({ tessera: { nome: tessera.nome, cognome: tessera.cognome, numero: tessera.numero, anno: tessera.anno, emissione: tessera.emissione, scadenza: tessera.scadenza, codiceFiscale: tessera.codice_fiscale ?? null } }, 200);
   } catch { return risposta({ errore: "Servizio temporaneamente non disponibile. Riprova o contatta la centrale." }, 503); }
 }
