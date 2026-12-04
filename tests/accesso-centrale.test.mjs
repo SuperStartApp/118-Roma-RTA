@@ -118,6 +118,29 @@ test("Auth: controllo periodico preserva il modulo, revoca e cambio account lo c
   assert.equal(s.stati.at(-1).stato, "negato");
 });
 
+test("Auth: verifiche parallele condivise, rinnovo del token riverificato", async () => {
+  const s = simulazione();
+  await s.controllo.verifica();
+  s.chiamate.length = 0;
+  const attese = [];
+  s.client.auth.getUser = () => new Promise((resolve) => {
+    s.chiamate.push("getUser");
+    attese.push(resolve);
+  });
+  const vecchia = s.controllo.verifica();
+  assert.equal(s.controllo.verifica(), vecchia);
+  s.controllo.sessioneAggiornata(utente.id, true);
+  const nuova = s.controllo.verifica();
+  assert.notEqual(nuova, vecchia);
+  attese[0]({ data: { user: utente }, error: null });
+  await vecchia;
+  assert.deepEqual(s.chiamate, ["getUser", "getUser"]);
+  attese[1]({ data: { user: utente }, error: null });
+  await nuova;
+  assert.deepEqual(s.chiamate, ["getUser", "getUser", ["roma_rta_operatore_abilitato"]]);
+  assert.equal(s.stati.at(-1).stato, "autorizzato");
+});
+
 test("Auth: pagina operativa non montata senza autorizzazione", () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");

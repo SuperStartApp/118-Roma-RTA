@@ -7,7 +7,7 @@ import type { IncassoRegistrato } from "@/app/lib/incassi";
 import type { EconomiaServizio } from "@/app/lib/economia-servizio";
 import type { TempiPrenotazione } from "@/app/lib/tempi-servizio";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 
 import { useRouter } from "next/navigation";
@@ -64,27 +64,46 @@ export default function AutistaDashboard() {
   const [filtroDataSpecifica, setFiltroDataSpecifica] = useState<string>("");
 
   const router = useRouter();
+  const lettura = useRef({ versione: 0, inCorso: false });
 
   useEffect(() => {
     const d=new Date();setToday(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`);
     void carica();
-    const aggiorna = () => { if (document.visibilityState === "visible") void carica(false); };
+    const aggiorna = () => {
+      if (!lettura.current.inCorso && document.visibilityState === "visible") void carica(false);
+    };
     const timer = window.setInterval(aggiorna, 30000);
     document.addEventListener("visibilitychange", aggiorna);
-    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", aggiorna); };
+    return () => {
+      lettura.current.versione++;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", aggiorna);
+    };
   }, []);
   async function carica(mostraCaricamento = true){
+    const versione = ++lettura.current.versione;
+    lettura.current.inCorso = true;
     if (mostraCaricamento) setLoading(true);
     try{
-      const [me,corseR]=await Promise.all([fetch("/api/autista/me",{cache:"no-store"}),fetch("/api/autista/corse",{cache:"no-store"})]);
-      if(me.status===401||corseR.status===401){router.replace("/autista");return;}
-      if(!me.ok||!corseR.ok)throw new Error("Impossibile caricare i dati del turno");
-      const m=await me.json();const c=await corseR.json();
-      setNomeAutista(`${m.autista.nome} ${m.autista.cognome||""}`.trim());
-      setTesseraAutista(m.autista.numero_tessera?`${m.autista.numero_tessera}/${m.autista.anno_tessera||""}`:null);
+      const risposta = await fetch("/api/autista/corse", { cache: "no-store" });
+      if (versione !== lettura.current.versione) return;
+      if (risposta.status === 401) { router.replace("/autista"); return; }
+      if (!risposta.ok) throw new Error("Impossibile caricare i dati del turno");
+      const c = await risposta.json();
+      if (versione !== lettura.current.versione) return;
+      const { nome, cognome, numero_tessera, anno_tessera } = c.autista;
+      setNomeAutista(`${nome} ${cognome || ""}`.trim());
+      setTesseraAutista(numero_tessera ? `${numero_tessera}/${anno_tessera || ""}` : null);
       setCorse(c.corse||[]);setError(null);
       setIncassiDisponibili(c.incassiDisponibili === true);
-    }catch(e){setError(e instanceof Error?e.message:"Errore di connessione");}finally{setLoading(false);}
+    } catch (e) {
+      if (versione === lettura.current.versione) setError(e instanceof Error ? e.message : "Errore di connessione");
+    } finally {
+      if (versione === lettura.current.versione) {
+        lettura.current.inCorso = false;
+        setLoading(false);
+      }
+    }
   }
   async function registraOra(id:string,tipo:"inizio"|"fine"){
     setActionLoading(id);try{

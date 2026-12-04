@@ -57,7 +57,7 @@ export function LoginCentrale() {
             </button>
           </form>
         )}
-        <p className="mt-5 text-xs leading-relaxed text-slate-500">Gli account sono abilitati dallâ€™amministratore. Per assistenza o recupero dellâ€™accesso contatta la centrale.</p>
+        <p className="mt-5 text-xs leading-relaxed text-slate-500">Gli account sono abilitati dall’amministratore. Per assistenza o recupero dell’accesso contatta la centrale.</p>
       </section>
     </div>
   );
@@ -70,22 +70,27 @@ export function PulsanteLogout() {
 
 export default function AccessoCentrale({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [accesso, setAccesso] = useState<StatoAccesso>({ stato: "verifica", messaggio: "Verifica accesso alla centraleâ€¦" });
+  const [accesso, setAccesso] = useState<StatoAccesso>({ stato: "verifica", messaggio: "Verifica accesso alla centrale…" });
   const controllo = useRef<ReturnType<typeof creaAccessoCentrale> | null>(null);
 
   useEffect(() => {
     const corrente = creaAccessoCentrale(supabase, setAccesso);
     controllo.current = corrente;
     let timer: ReturnType<typeof setTimeout>;
+    const pianificaVerifica = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void corrente.verifica(), 0);
+    };
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "INITIAL_SESSION") return;
       clearTimeout(timer);
       if (event === "SIGNED_OUT") corrente.sessioneTerminata();
       else {
-        corrente.sessioneAggiornata(session?.user.id);
-        timer = setTimeout(() => void corrente.verifica(), 0);
+        corrente.sessioneAggiornata(session?.user.id, event === "TOKEN_REFRESHED");
+        pianificaVerifica();
       }
     });
-    const verificaVisibile = () => { if (document.visibilityState === "visible") void corrente.verifica(); };
+    const verificaVisibile = () => { if (document.visibilityState === "visible") pianificaVerifica(); };
     const intervallo = setInterval(verificaVisibile, 60_000);
     window.addEventListener("focus", verificaVisibile);
     document.addEventListener("visibilitychange", verificaVisibile);

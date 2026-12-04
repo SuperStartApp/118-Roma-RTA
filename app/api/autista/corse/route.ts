@@ -44,5 +44,6 @@ export async function GET() {
     incassoConfermabile: Boolean(roma_rta_preventivo && roma_rta_preventivo.totale > 0),
     metodo_pagamento,
   }));
-  return Response.json({ corse, incassiDisponibili }, { headers: noStore });
+  const { nome, cognome, numero_tessera, anno_tessera } = sessione;
+  return Response.json({ corse, incassiDisponibili, autista: { nome, cognome, numero_tessera, anno_tessera } }, { headers: noStore });
 }

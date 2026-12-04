@@ -11,6 +11,7 @@ export function creaAccessoCentrale(client: SupabaseClient, aggiorna: (stato: St
   let chiuso = false;
   let statoCorrente: StatoAccesso["stato"] = "verifica";
   let utenteVerificato: string | null = null;
+  let verificaInCorso: { versione: number; avviataIl: number; risultato: Promise<void> } | undefined;
   const pubblica = (stato: StatoAccesso, richiesta: number) => {
     if (!chiuso && richiesta === versione) {
       statoCorrente = stato.stato;
@@ -18,8 +19,19 @@ export function creaAccessoCentrale(client: SupabaseClient, aggiorna: (stato: St
     }
   };
 
-  async function verifica() {
+  function verifica() {
+    if (verificaInCorso?.versione === versione && Date.now() - verificaInCorso.avviataIl < 10_000) {
+      return verificaInCorso.risultato;
+    }
     const richiesta = ++versione;
+    const risultato = verificaSessione(richiesta).finally(() => {
+      if (verificaInCorso?.versione === richiesta) verificaInCorso = undefined;
+    });
+    verificaInCorso = { versione: richiesta, avviataIl: Date.now(), risultato };
+    return risultato;
+  }
+
+  async function verificaSessione(richiesta: number) {
     // I controlli periodici non smontano un modulo autorizzato in compilazione.
     if (statoCorrente !== "autorizzato") pubblica({ stato: "verifica", messaggio: "Verifica accesso alla centrale…" }, richiesta);
     try {
@@ -85,9 +97,11 @@ export function creaAccessoCentrale(client: SupabaseClient, aggiorna: (stato: St
     pubblica({ stato: "anonimo", messaggio: "Sessione terminata. Accedi nuovamente alla centrale." }, ++versione);
   }
 
-  function sessioneAggiornata(userId: string | undefined) {
+  function sessioneAggiornata(userId: string | undefined, tokenRinnovato = false) {
     if (userId !== utenteVerificato) {
       pubblica({ stato: "verifica", messaggio: "Verifica sessione…" }, ++versione);
+    } else if (tokenRinnovato) {
+      versione++;
     }
   }
 

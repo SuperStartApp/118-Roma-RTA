@@ -6,6 +6,14 @@ Applicazione Next.js per prenotazioni di trasporto sanitario, centrale operativa
 
 Il rilascio operativo di dicembre 2026 comprende la conferma WhatsApp con condizioni economiche, il foglio di servizio per gli autisti assegnati, il conteggio delle ore extra e la registrazione degli incassi. Il collaudo manuale in localhost è stato approvato. La migrazione [`20261201000100_incassi_autisti.sql`](supabase/migrations/20261201000100_incassi_autisti.sql) è già installata sul database ufficiale e il [controllo post-installazione](supabase/checks/postinstallazione_incassi_autisti.sql) ha restituito 6 PASS su 6.
 
+### Stabilizzazione del 4 dicembre 2026
+
+Il rilascio stabilizzato parte da `cd11f0a`. Corregge le due stringhe del login e accorpa le verifiche di sessione sovrapposte, mantenendo i controlli di ruolo, cambio account, rinnovo e revoca. Il pannello autisti aggiorna profilo e corse con un’unica richiesta autenticata. Agenda e prenotazioni evitano di sovrapporre gli aggiornamenti periodici. La creazione di una prenotazione aggiorna la rubrica locale quando viene aggiunto un paziente e il passaggio fra pannelli email già aperti riutilizza i dati del pannello.
+
+Il collaudo manuale su localhost ha confermato una maggiore reattività. In un confronto controllato su HTTP locale con credenziali sintetiche, tre verifiche simultanee sono passate da tre richieste Auth a una, mantenendo una verifica del ruolo. Il collaudo SQL isolato copre emissione su scheda nuova o esistente, concorrenza, salto dei numeri occupati, cambio d’anno in ora di Roma e conservazione delle tessere emesse. La suite applicativa verifica anche il payload PostgREST e la ristampa senza nuove richieste di emissione.
+
+La migrazione [`20261203000100`](supabase/migrations/20261203000100_codice_fiscale_tessera_condivisa.sql) è stata installata manualmente sul database ufficiale. Il [controllo post-installazione](supabase/checks/diagnostica_stabilizzazione_tessere.sql) ha restituito **6 PASS**, **1 WARNING** previsto per il registro migrazioni e nessun errore. Entrambe le RPC di lettura restituiscono il codice fiscale (`rpc_con_codice_fiscale = 2`), anche per i link già inviati e ancora validi. Al controllo il prossimo progressivo 2026 era **502**, con 7 tessere emesse, nessun duplicato e nessun lock rilevante. Il rilascio applicativo non richiede una nuova esecuzione della migrazione.
+
 ### Servizio e incasso
 
 - La conferma WhatsApp iniziale e il reinvio dalla scheda riportano la modalità di pagamento prevista dalla prenotazione quando è valorizzata. Il metodo usato per l’incasso resta nel riepilogo dell’incasso.

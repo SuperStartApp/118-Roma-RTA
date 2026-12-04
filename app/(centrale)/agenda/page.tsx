@@ -53,9 +53,12 @@ export default function AgendaGiornaliera() {
     const dataIso = `${year}-${month}-${day}`;
 
     dataOggiIso.current = dataIso;
-    void fetchCorseOggi(dataIso);
+    let attesa = true;
+    void fetchCorseOggi(dataIso).finally(() => { attesa = false; });
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void fetchCorseOggi(dataIso, false);
+      if (attesa || document.visibilityState !== "visible") return;
+      attesa = true;
+      void fetchCorseOggi(dataIso, false).finally(() => { attesa = false; });
     }, 30_000);
     return () => window.clearInterval(timer);
   }, []);

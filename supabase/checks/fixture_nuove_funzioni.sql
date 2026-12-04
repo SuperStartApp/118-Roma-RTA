@@ -19,6 +19,7 @@ CREATE TABLE public.pazienti (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   nome text,
   cognome text,
+  codice_fiscale text,
   numero_tessera integer,
   anno_tessera integer,
   data_tesseramento date

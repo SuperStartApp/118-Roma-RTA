@@ -46,8 +46,11 @@ function CorsaDetailContent() {
   const [tentativo, setTentativo] = useState(0);
 
   useEffect(() => {
+    let attivo = true;
+    let attesa = false;
     async function fetchDettagli(iniziale = true) {
-      if (!params || !params.id) return;
+      if (!params || !params.id || attesa) return;
+      attesa = true;
       if (iniziale) {
         setLoading(true);
         setErroreCaricamento(null);
@@ -70,6 +73,7 @@ function CorsaDetailContent() {
         const { data: registranti } = ids.length
           ? await supabase.from("autisti").select("id,nome,cognome").in("id", ids)
           : { data: [] };
+        if (!attivo) return;
         setCorsa({ ...data,
           incasso: data.incasso ?? null,
           inizio_da: registranti?.find((autista) => autista.id === data.inizio_registrato_da),
@@ -77,16 +81,17 @@ function CorsaDetailContent() {
         });
       } catch (error: any) {
         console.error("Errore caricamento dettagli:", error.message);
-        if (iniziale) setErroreCaricamento("Impossibile leggere la scheda della corsa. Verifica il collegamento e riprova.");
+        if (attivo && iniziale) setErroreCaricamento("Impossibile leggere la scheda della corsa. Verifica il collegamento e riprova.");
       } finally {
-        if (iniziale) setLoading(false);
+        attesa = false;
+        if (attivo && iniziale) setLoading(false);
       }
     }
     void fetchDettagli();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void fetchDettagli(false);
     }, 30_000);
-    return () => window.clearInterval(timer);
+    return () => { attivo = false; window.clearInterval(timer); };
   }, [params, tentativo]);
 
   // APRI NAVIGATORE IN 1 TAP (Google Maps)

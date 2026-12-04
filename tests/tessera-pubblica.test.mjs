@@ -54,6 +54,23 @@ test("API pubblica: passa solo hash alla RPC e filtra i campi HTTP", async () =>
   assert.deepEqual(Object.keys(JSON.parse(body).tessera).sort(), ["anno", "codiceFiscale", "cognome", "emissione", "nome", "numero", "scadenza"]);
   assert.equal(JSON.parse(body).tessera.codiceFiscale, "CF-SINTETICO");
 });
+test("API tessera: entrambe le RPC precedenti alla migrazione funzionano senza codice fiscale", async () => {
+  for (const funzione of ["roma_rta_leggi_tessera", "roma_rta_leggi_tessera_email"]) {
+    const chiamate = [];
+    const tessera = { nome: "Mario", cognome: "Rossi", numero: "502", anno: 2026, emissione: null, scadenza: "2026-12-31" };
+    const api = carica("app/api/tessera-pubblica/route.ts", {
+      "@/app/lib/tessera-token": tokens,
+      "@/app/lib/supabase-server": { createSupabaseServerClient: () => ({
+        rpc: async (nome) => { chiamate.push(nome); return { data: nome === funzione ? [tessera] : [], error: null }; },
+      }) },
+    });
+    const risposta = await api.POST(post({ token: tokens.nuovoToken() }));
+    assert.equal(risposta.status, 200);
+    assert.deepEqual((await risposta.json()).tessera, { ...tessera, codiceFiscale: null });
+    assert.equal(chiamate.at(-1), funzione);
+  }
+});
+
 function gestione({ user = true, allowed = true, rpcError = false } = {}) {
   const calls = [];
   let clientOptions, jwtVerificato;

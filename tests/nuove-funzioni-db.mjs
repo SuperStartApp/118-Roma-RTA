@@ -33,6 +33,7 @@ const altraCorsa = "40000000-0000-4000-8000-000000000002";
 const nonPagata = "40000000-0000-4000-8000-000000000003";
 const migrazioneIncassi = "20261201000100_incassi_autisti.sql";
 const migrazioneEmail = "20261202000100_comunicazioni_email.sql";
+const migrazioneCodiceFiscale = "20261203000100_codice_fiscale_tessera_condivisa.sql";
 const chiamante = "SET ROLE authenticated; SET request.jwt.claim.sub = '" + operatore + "'; ";
 const corse = "SET ROLE service_role; ";
 const idAutisti = "ARRAY['" + primo + "', '" + secondo + "']::uuid[]";
@@ -68,7 +69,8 @@ try {
     readFileSync("supabase/checks/preinstallazione_nuove_funzioni.sql", "utf8") + "\nROLLBACK;";
   assert.match(await sql(preinstallazione), /Prerequisiti\|public\.pazienti\|FAIL\|/);
   await sql(readFileSync("supabase/checks/fixture_nuove_funzioni.sql", "utf8"));
-  const migrazioni = readdirSync("supabase/migrations").filter((nome) => nome.endsWith(".sql") && ![migrazioneIncassi, migrazioneEmail].includes(nome)).sort();
+  const differite = [migrazioneIncassi, migrazioneEmail, migrazioneCodiceFiscale];
+  const migrazioni = readdirSync("supabase/migrations").filter((nome) => nome.endsWith(".sql") && !differite.includes(nome)).sort();
   for (const nome of migrazioni) {
     if (nome.startsWith("20261123000100")) {
       await sql("INSERT INTO public.autisti(id, nome, pin) VALUES ('" + primo + "', 'Primo', '910001'), ('" + secondo + "', 'Secondo', '910002'), ('" + estraneo + "', 'Estraneo', '910003');");
@@ -101,6 +103,12 @@ try {
   assert.equal(esitiCondivisione.length, 8);
   assert.ok(esitiCondivisione.every((riga) => riga.split("|")[1] === "PASS"), esitiCondivisione.join("\n"));
   await fermaOrologio("2026-12-31 22:59:59+00");
+  await assertSql("BEGIN; " + chiamante
+    + "INSERT INTO public.pazienti (nome, numero_tessera, anno_tessera) VALUES ('Storica', 669, 2026), ('Occupata', 501, 2026); "
+    + emettiTessera
+    + " INSERT INTO public.pazienti (nome, numero_tessera, anno_tessera) VALUES ('Occupata dopo', 503, 2026); "
+    + emettiTessera
+    + " SELECT numero_tessera FROM public.pazienti WHERE nome = 'Storica'; ROLLBACK;", "502\n504\n669");
   await sql(chiamante + "INSERT INTO public.pazienti (nome, numero_tessera, anno_tessera) VALUES ('Legacy', 800, 2026);");
   await assert.rejects(sql(chiamante + "INSERT INTO public.pazienti (nome, numero_tessera, anno_tessera) VALUES ('Duplicata', 800, 2026);"), /occupato/);
   await sql("UPDATE roma_rta_private.tessere_config SET accetta_legacy = false;");
@@ -265,6 +273,14 @@ try {
   const esitiEmail = await sql("BEGIN READ ONLY; " + checkEmail + " ROLLBACK;");
   assert.doesNotMatch(esitiEmail, /\|FAIL\|/);
   assert.match(esitiEmail, /Resend e consegna\|WARNING\|/);
+  const diagnosticaTessere = readFileSync("supabase/checks/diagnostica_stabilizzazione_tessere.sql", "utf8");
+  assert.match(await sql(diagnosticaTessere), /Lettura email\|WARNING\|/);
+  await sql(readFileSync("supabase/migrations/" + migrazioneCodiceFiscale, "utf8"));
+  const esitiTessere = await sql(diagnosticaTessere);
+  assert.doesNotMatch(esitiTessere, /\|FAIL\|/);
+  assert.match(esitiTessere, /Prerequisiti SQL codice fiscale\|PASS\|/);
+  assert.match(esitiTessere, /Lettura WhatsApp\|PASS\|/);
+  assert.match(esitiTessere, /Lettura email\|PASS\|/);
   const corsaEmail = randomUUID();
   const creaEmail = (email) => "SELECT public.roma_rta_crea_prenotazione_email('" + corsaEmail
     + "', '" + JSON.stringify({ paziente_id: paziente, data_appuntamento: "2030-01-15", costo: 150, pagato: false })
@@ -287,6 +303,8 @@ try {
   await sql(definizioniOrologio.get("roma_rta_private.numerazione_tessera()") + ";");
   const tesseraEmail = await sql(chiamante + "INSERT INTO public.pazienti(nome, numero_tessera) VALUES ('Email sintetica', 0) RETURNING id;");
   const versione = await sql("SELECT concat(anno_tessera, '/', numero_tessera) FROM public.pazienti WHERE id='" + tesseraEmail + "';");
+  const codiceFiscale = "CF-SINTETICO";
+  await sql(chiamante + "UPDATE public.pazienti SET codice_fiscale='" + codiceFiscale + "' WHERE id='" + tesseraEmail + "';");
   const tentativo = (tipo, riferimento, hash, version = "", automatico = true, durata = "7 days") =>
     "INSERT INTO " + tabellaEmail + " (id,tipo,riferimento,versione,automatico,prova,destinatario,operatore,token_hash,scade_il)"
     + " VALUES (gen_random_uuid(),'" + tipo + "','" + riferimento + "','" + version + "'," + automatico
@@ -307,6 +325,20 @@ try {
   await sql(corse + tentativo("tessera", tesseraEmail, hashTessera, versione));
   const leggiTessera = "SELECT nome FROM public.roma_rta_leggi_tessera_email('" + hashTessera + "');";
   await assertSql(corse + leggiTessera, "Email sintetica");
+  const hashWhatsApp = "5".repeat(64);
+  await sql(chiamante + "SELECT public.roma_rta_condividi_tessera('" + tesseraEmail + "','" + hashWhatsApp + "');");
+  for (const [rpc, hash] of [["roma_rta_leggi_tessera", hashWhatsApp], ["roma_rta_leggi_tessera_email", hashTessera]]) {
+    const leggi = "SELECT codice_fiscale FROM public." + rpc + "('" + hash + "');";
+    await assertSql(corse + leggi, codiceFiscale);
+    await assertSql(corse + leggi, codiceFiscale);
+    await assert.rejects(sql("SET ROLE anon; " + leggi), /42501/);
+  }
+  await assertSql("SELECT concat(anno_tessera, '/', numero_tessera) FROM public.pazienti WHERE id='" + tesseraEmail + "';", versione);
+  const esistente = await sql(chiamante + "INSERT INTO public.pazienti(nome) VALUES ('Esistente sintetico') RETURNING id;");
+  await assertSql(chiamante + "SELECT numero_tessera FROM public.pazienti WHERE id='" + esistente + "';", "");
+  const assegnata = await sql(chiamante + "UPDATE public.pazienti SET numero_tessera=0 WHERE id='" + esistente + "' RETURNING numero_tessera, anno_tessera;");
+  assert.match(assegnata, /^\d+\|\d{4}$/);
+  await assertSql(chiamante + "UPDATE public.pazienti SET nome='Aggiornato sintetico' WHERE id='" + esistente + "' RETURNING numero_tessera, anno_tessera;", assegnata);
   await sql(corse + "UPDATE " + tabellaEmail + " SET scade_il=now() - interval '1 second' WHERE token_hash='" + hashTessera + "';");
   await assertSql(corse + leggiTessera, "");
   await sql(corse + "UPDATE " + tabellaEmail + " SET scade_il=now() + interval '1 day', revocato_il=now() WHERE token_hash='" + hashTessera + "';");

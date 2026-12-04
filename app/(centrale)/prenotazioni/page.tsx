@@ -79,9 +79,12 @@ export default function ListaPrenotazioni() {
     setTodayStr(`${y}-${m}-${day}`);
 
     fetchAutisti();
-    void fetchPrenotazioni();
+    let attesa = true;
+    void fetchPrenotazioni().finally(() => { attesa = false; });
     const timer = window.setInterval(() => {
-      if (!operationLock.current && document.visibilityState === "visible") void fetchPrenotazioni(false);
+      if (attesa || operationLock.current || document.visibilityState !== "visible") return;
+      attesa = true;
+      void fetchPrenotazioni(false).finally(() => { attesa = false; });
     }, 30_000);
     return () => window.clearInterval(timer);
   }, []);

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import { createClient } from "@supabase/supabase-js";
 
 function transpile(source, context) {
   return vm.runInNewContext(ts.transpileModule(source, {
@@ -70,7 +71,7 @@ test("B: fallisce la corsa, ma il tentativo successivo riutilizza il paziente cr
     formData: { ...initial, nome: "Mario", cognome: "Rossi", telefono: "3331111111" },
     initialFormState: initial, existingPazienteId: null, pazienteCreatoRef: ref, idNuovaCorsa, crypto: { randomUUID: () => "corsa-sintetica" }, supabase,
     loading: false, sceltaEmail: '', setSceltaEmail: noop, setEsitoEmail: noop, setPrenotazioneSalvata: noop,
-    setLoading: noop, setStatusMessage: noop, setWhatsAppUrl: noop, setExistingPazienteId: noop,
+    setLoading: noop, setStatusMessage: noop, setWhatsAppUrl: noop, setExistingPazienteId: noop, setPazienti: noop,
     idsAutisti: [], setAutistiExtra: noop, setFormData: noop, setTesseraSocioInfo: noop, router: { replace: noop },
     window: { open: noop, scrollTo: noop }, generaMessaggioWhatsApp: () => "https://example.test",
   });
@@ -222,27 +223,39 @@ test("Modifica paziente: il peso numerico non blocca l'emissione della tessera",
   formPaziente.numero_tessera = "auto";
 
   const stati = [];
-  let payload, esito, aggiornati, errore;
-  const query = {
-    update: (dati) => { payload = dati; return query; },
-    eq: () => query,
-    select: () => query,
-    abortSignal: () => query,
-    single: async () => ({ data: { ...paziente, numero_tessera: 700, anno_tessera: 2026 }, error: null }),
-  };
-  await named(file, "handleSalvaPaziente", {
-    AbortController, setTimeout, clearTimeout, formPaziente, salvataggioInCorso: false,
-    isNuovoPaziente: false, sceltaEmail: "", formattaNumero: String, supabase: { from: () => query },
-    setSalvataggioInCorso: (value) => stati.push(value), setErroreSalvataggio: (value) => { errore = value; },
-    setEsitoEmail: noop, setEsitoSalvataggio: (value) => { esito = value; }, setModalAperto: noop,
-    setPazienti: (update) => { aggiornati = update([{ ...paziente, totaleCorse: 3 }]); },
-  })({ preventDefault: noop });
+  const richieste = [];
+  let esito, aggiornati, errore;
+  const supabase = createClient("https://collaudo.example.test", "chiave-sintetica", {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: async (url, init) => {
+      richieste.push({ url: new URL(url), method: init.method, body: JSON.parse(init.body) });
+      return Response.json({ ...paziente, numero_tessera: 700, anno_tessera: 2026 });
+    } },
+  });
+  for (const [isNuovoPaziente, numero_tessera] of [[false, "auto"], [true, "auto"], [false, ""]]) {
+    stati.length = 0;
+    formPaziente.numero_tessera = numero_tessera;
+    await named(file, "handleSalvaPaziente", {
+      AbortController, setTimeout, clearTimeout, formPaziente, salvataggioInCorso: false,
+      isNuovoPaziente, sceltaEmail: "", formattaNumero: String, supabase,
+      setSalvataggioInCorso: (value) => stati.push(value), setErroreSalvataggio: (value) => { errore = value; },
+      setEsitoEmail: noop, setEsitoSalvataggio: (value) => { esito = value; }, setModalAperto: noop,
+      setPazienti: (update) => { aggiornati = update([{ ...paziente, totaleCorse: 3 }]); },
+    })({ preventDefault: noop });
+    assert.deepEqual(stati, [true, false]);
+    assert.equal(errore, "");
+    if (numero_tessera === "auto") assert.match(esito, /700.*2026/);
+    assert.equal(aggiornati[0].numero_tessera, 700);
+    assert.equal(aggiornati[0].totaleCorse, 3);
 
-  assert.equal(payload.numero_tessera, 0);
-  assert.equal(payload.peso_approssimativo, "95");
-  assert.deepEqual(stati, [true, false]);
-  assert.equal(errore, "");
-  assert.match(esito, /700.*2026/);
-  assert.equal(aggiornati[0].numero_tessera, 700);
-  assert.equal(aggiornati[0].totaleCorse, 3);
+    const { url, method, body } = richieste.at(-1);
+    const payload = isNuovoPaziente ? body[0] : body;
+    assert.equal(url.pathname, "/rest/v1/pazienti");
+    assert.equal(method, isNuovoPaziente ? "POST" : "PATCH");
+    assert.equal(url.searchParams.get("id"), isNuovoPaziente ? null : "eq.paziente-demo");
+    assert.equal(payload.numero_tessera, numero_tessera === "auto" ? 0 : undefined);
+    assert.equal(Object.hasOwn(payload, "anno_tessera"), false);
+    assert.equal(payload.peso_approssimativo, "95");
+  }
+  assert.equal(richieste.length, 3);
 });

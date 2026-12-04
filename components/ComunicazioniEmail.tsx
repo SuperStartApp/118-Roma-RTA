@@ -35,9 +35,11 @@ const ConfigEmail = createContext<ConfigurazioneEmail | null>(null);
 
 export function ConfigurazioneComunicazioni({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<ConfigurazioneEmail | null>(null);
+  const richiesta = useRef<Promise<ConfigurazioneEmail> | null>(null);
   useEffect(() => {
     let attivo = true;
-    void leggiConfigurazioneEmail().then((dati) => { if (attivo) setConfig(dati); }).catch(() => {
+    richiesta.current ??= leggiConfigurazioneEmail();
+    void richiesta.current.then((dati) => { if (attivo) setConfig(dati); }).catch(() => {
       if (attivo) setConfig({ modo: "sospeso", automatici: false });
     });
     return () => { attivo = false; };
@@ -117,7 +119,7 @@ export default function ComunicazioniEmail({ tipo, id, modifica = false, invioCo
       return;
     }
     setPannello(vista);
-    void esegui();
+    if (!pannello || !dati) void esegui();
   }
 
   const controllo = (vista: Pannello) => ({

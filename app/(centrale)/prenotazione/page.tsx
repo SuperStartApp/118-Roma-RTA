@@ -163,7 +163,7 @@ function PrenotazioneFormContent() {
     }
     loadArchivio();
     return () => { cancelled = true; };
-  }, [ricaricaArchivio, statusMessage?.type]);
+  }, [ricaricaArchivio]);
 
   // 2. GESTIONE SELEZIONE / SVUOTAMENTO PAZIENTE
   useEffect(() => {
@@ -330,6 +330,8 @@ _Il nostro equipaggio sarà a Vostra disposizione. Per comunicazioni o variazion
         finalPazienteId = paziente.id;
         pazienteCreatoRef.current = paziente.id;
         setExistingPazienteId(paziente.id);
+        setPazienti((elenco) => [...elenco.filter((p) => p.id !== paziente.id), paziente]
+          .sort((a, b) => a.cognome.localeCompare(b.cognome, "it")));
       }
 
       // Normalizziamo il metodo di pagamento per garantire compatibilità con Supabase
