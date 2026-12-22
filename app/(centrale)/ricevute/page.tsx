@@ -13,6 +13,18 @@ const dimensionePagina = 25;
 type VoceArchivio = Ricevuta & { prenotazioni: { pazienti: { telefono: string | null } | null } | null };
 
 export default function ArchivioRicevute() {
+  type DaEmettere = { id: string; data_appuntamento: string; pazienti: { nome: string; cognome: string } | null };
+  const [attese, setAttese] = useState<DaEmettere[] | null>();
+  useEffect(() => {
+    let attivo = true;
+    void supabase.from("prenotazioni")
+      .select("id,data_appuntamento,pazienti(nome,cognome),roma_rta_ricevute()")
+      .eq("pagato", true).gt("costo", 0).is("annullata_il", null)
+      .is("rimborso_effettuato_il", null).is("roma_rta_ricevute", null)
+      .order("data_appuntamento").order("id").returns<DaEmettere[]>()
+      .then(({ data, error }) => { if (attivo) setAttese(error ? null : data); });
+    return () => { attivo = false; };
+  }, []);
   const [pagina, setPagina] = useState(0);
   const [risultato, setRisultato] = useState<{ pagina: number; documenti: VoceArchivio[]; totale: number; errore: boolean }>();
   const [aperta, setAperta] = useState<string>();
@@ -30,7 +42,19 @@ export default function ArchivioRicevute() {
   }, [pagina]);
 
   return <div className="mx-auto max-w-4xl space-y-4 p-4">
-    <h1 className="text-2xl font-bold text-slate-900">Archivio ricevute</h1>
+    <h1 className="text-2xl font-bold text-slate-900">Ricevute</h1>
+    <a className="inline-block py-2 font-semibold text-blue-800 underline" href="#archivio">Vai alle ricevute emesse</a>
+    <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+      <h2 className="font-bold">Da emettere · Corse incassate {attese && '(' + attese.length + ')'}</h2>
+      {attese === undefined ? "Caricamento…" : attese === null ? <p role="alert">Incassi non disponibili.</p>
+        : !attese.length ? "Nessuna ricevuta in sospeso." : attese.map(voce =>
+          <Link key={voce.id} className="flex flex-wrap justify-between gap-2 border-t border-amber-200 py-3"
+            href={"/prenotazioni/" + voce.id + "#ricevuta"}>
+            <span>{voce.data_appuntamento.split("-").reverse().join("/")} · {voce.pazienti?.cognome} {voce.pazienti?.nome}</span>
+            <strong className="text-blue-800 underline">Prepara ricevuta</strong>
+          </Link>)}
+    </section>
+    <h2 id="archivio" className="scroll-mt-24 text-xl font-bold">Archivio ricevute emesse</h2>
     {!corrente ? <p role="status">Caricamento…</p> : corrente.errore ? <p role="alert">Archivio non disponibile.</p>
       : corrente.documenti.length === 0 ? <p>Nessuna ricevuta emessa.</p>
       : <ul className="space-y-2">

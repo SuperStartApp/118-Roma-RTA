@@ -110,7 +110,7 @@ export default function EmissioneRicevuta({ id, emettibile, importo, metodo, dat
     setAnteprima("");
   };
 
-  return <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
+  return <section id="ricevuta" style={{ scrollMarginTop: 90 }} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
     <div className="flex flex-wrap justify-between gap-2">
       <h2 className="font-bold text-slate-900">Ricevuta</h2>
       <Link href="/ricevute" className="text-sm font-semibold text-blue-800 underline">Archivio ricevute</Link>

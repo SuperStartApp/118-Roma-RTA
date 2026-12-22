@@ -1,9 +1,10 @@
 "use client";
 
+import LogoRta from "@/components/LogoRta";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Loader2, LogOut, ShieldCheck } from "lucide-react";
+import { Loader2, LogOut } from "lucide-react";
 import { supabase } from "@/app/lib/supabase";
 import { creaAccessoCentrale, type StatoAccesso } from "@/app/lib/accesso-centrale";
 import AutistaLogin from "@/app/(autista)/autista/page";
@@ -28,8 +29,8 @@ export function LoginCentrale() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
       <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-        <ShieldCheck className="mb-4 text-blue-700" size={32} aria-hidden="true" />
-        <h1 className="text-2xl font-bold text-blue-950">ROMA R.T.A.</h1>
+        <LogoRta completo />
+        <h1 className="text-center text-2xl font-bold text-blue-950">ROMA R.T.A.</h1>
         <p className="mt-1 text-sm text-slate-600">Accesso riservato alla centrale operativa</p>
         {messaggio && <p role="status" className="mt-5 rounded-xl bg-slate-100 p-3 text-sm text-slate-800">{messaggio}</p>}
         {stato === "autorizzato" ? (

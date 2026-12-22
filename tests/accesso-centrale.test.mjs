@@ -151,6 +151,7 @@ test("Auth: pagina operativa non montata senza autorizzazione", () => {
     for (const pathname of ["/", "/pazienti", "/prenotazione", "/prenotazioni/id", "/report", "/agenda", "/tessera/id", "/autisti", "/ricevute"]) {
       let montaggi = 0;
       const Gate = carica("components/AccessoCentrale.tsx", {
+        "@/components/LogoRta": { __esModule: true, default: () => React.createElement("img", { alt: "ROMA R.T.A." }) },
         react: { ...React, useState: (iniziale) => React.useState(iniziale?.stato ? { stato, messaggio: "Messaggio simulato" } : iniziale) },
         "next/navigation": { usePathname: () => pathname },
         "next/link": { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) },

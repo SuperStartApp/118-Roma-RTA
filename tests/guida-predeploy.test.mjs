@@ -214,9 +214,9 @@ test("Endpoint incasso: origine, sessione e parametri verificati; solo la RPC re
 test("Modifica paziente: il peso numerico non blocca l'emissione della tessera", async () => {
   const file = "app/(centrale)/pazienti/page.tsx";
   let formPaziente;
-  const paziente = { id: "paziente-demo", nome: "Mario", cognome: "Rossi", peso_approssimativo: 95 };
+  const paziente = { id: "paziente-demo", nome: "Mario", cognome: "Rossi", codice_fiscale: "RSSMRO80A01H5L1U", peso_approssimativo: 95 };
   named(file, "apriModifica", {
-    setErroreSalvataggio: noop, setSceltaEmail: noop, setIsNuovoPaziente: noop,
+    setPosta: noop, setChat: noop, setErroreSalvataggio: noop, setIsNuovoPaziente: noop,
     setFormPaziente: (form) => { formPaziente = form; }, setModalAperto: noop,
   })(paziente);
   assert.equal(formPaziente.peso_approssimativo, "95");
@@ -237,7 +237,7 @@ test("Modifica paziente: il peso numerico non blocca l'emissione della tessera",
     formPaziente.numero_tessera = numero_tessera;
     await named(file, "handleSalvaPaziente", {
       AbortController, setTimeout, clearTimeout, formPaziente, salvataggioInCorso: false,
-      isNuovoPaziente, sceltaEmail: "", formattaNumero: String, supabase,
+      posta: false, chat: false, setUltimo: noop, window: { confirm: () => true }, isNuovoPaziente, formattaNumero: String, supabase,
       setSalvataggioInCorso: (value) => stati.push(value), setErroreSalvataggio: (value) => { errore = value; },
       setEsitoEmail: noop, setEsitoSalvataggio: (value) => { esito = value; }, setModalAperto: noop,
       setPazienti: (update) => { aggiornati = update([{ ...paziente, totaleCorse: 3 }]); },
@@ -251,6 +251,7 @@ test("Modifica paziente: il peso numerico non blocca l'emissione della tessera",
     const { url, method, body } = richieste.at(-1);
     const payload = isNuovoPaziente ? body[0] : body;
     assert.equal(url.pathname, "/rest/v1/pazienti");
+    assert.equal(url.searchParams.get("select"), "*");
     assert.equal(method, isNuovoPaziente ? "POST" : "PATCH");
     assert.equal(url.searchParams.get("id"), isNuovoPaziente ? null : "eq.paziente-demo");
     assert.equal(payload.numero_tessera, numero_tessera === "auto" ? 0 : undefined);
@@ -258,4 +259,34 @@ test("Modifica paziente: il peso numerico non blocca l'emissione della tessera",
     assert.equal(payload.peso_approssimativo, "95");
   }
   assert.equal(richieste.length, 3);
+});
+
+test("Scheda paziente: emissione e invio esplicito con i soli campi dello schema attuale", async () => {
+  const formPaziente = {
+    id: "paziente-demo", nome: "Mario", cognome: "Rossi", numero_tessera: "auto",
+    email: "demo@example.test", telefono: "3330000000", codice_fiscale: "RSSMRO80A01H5L1U",
+    residenza: "", luogo_nascita: "", data_nascita: "", peso_approssimativo: "", patologia: "",
+  };
+  const eventi = [];
+  const supabase = createClient("https://collaudo.example.test", "chiave-sintetica", {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: async (url, init) => {
+      eventi.push([new URL(url).searchParams.get("select"), JSON.parse(init.body).numero_tessera]);
+      return Response.json({ ...formPaziente, numero_tessera: 700, anno_tessera: 2026 });
+    } },
+  });
+  let esito;
+  const salva = named("app/(centrale)/pazienti/page.tsx", "handleSalvaPaziente", {
+    AbortController, setTimeout, clearTimeout, formPaziente, salvataggioInCorso: false, supabase,
+    isNuovoPaziente: false, annoCorrente: 2026, posta: true, chat: true,
+    window: { confirm: () => true, open: () => null }, emailValida: () => true, numeroWhatsApp: () => true,
+    setSalvataggioInCorso: noop, setErroreSalvataggio: noop, setUltimo: noop, setModalAperto: noop,
+    setPazienti: noop, formattaNumero: String, setEsitoSalvataggio: value => { esito = value; },
+    leggiConfigurazioneEmail: async () => ({ modo: "reale", automatici: false }),
+    apriWhatsApp: async p => eventi.push([p.telefono, p.numero_tessera]),
+    inviaEmail: async (...args) => { eventi.push(args); throw new Error("offline"); },
+  });
+  await salva({ preventDefault: noop });
+  assert.deepEqual(eventi, [["*", 0], ["3330000000", 700], ["tessera", "paziente-demo", "paziente", "demo@example.test", false]]);
+  assert.match(esito, /salvate.*non disponibile/);
 });

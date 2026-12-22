@@ -1,5 +1,6 @@
 "use client";
 
+import LogoRta from "@/components/LogoRta";
 import React, { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -10,7 +11,6 @@ import {
   PlusCircle,
   ClipboardList,
   CalendarDays,
-  Ambulance,
   Users,
   BookOpen,
   Receipt
@@ -29,9 +29,9 @@ function Navbar() {
     { href: "/", label: "Centrale operativa", mobileLabel: "Centrale", icon: Home },
     { href: "/agenda", label: "Agenda", mobileLabel: "Agenda", icon: CalendarDays },
     { href: "/prenotazioni", label: "Gestione corse", mobileLabel: "Corse", icon: ClipboardList },
+    { href: "/ricevute", label: "Ricevute", mobileLabel: "Ricevute", icon: Receipt },
     { href: "/pazienti", label: "Pazienti e tessere", mobileLabel: "Pazienti", icon: Users },
     { href: "/prenotazione", label: "Nuovo trasporto", mobileLabel: "Nuovo", icon: PlusCircle, highlight: true },
-    { href: "/ricevute", label: "Archivio ricevute", mobileLabel: "Ricevute", icon: Receipt },
     { href: "/guida", label: "Guida", mobileLabel: "Guida", icon: BookOpen },
   ];
   const isActiveRoute = (href: string) => pathname === href || (href !== "/" && pathname?.startsWith(`${href}/`));
@@ -44,12 +44,10 @@ function Navbar() {
 
           {/* Logo e Nome */}
           <Link href="/" aria-label="Torna alla centrale operativa" title="Torna alla centrale operativa" className="flex shrink-0 items-center space-x-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-sm">
-              <Ambulance size={18} strokeWidth={2.2} />
-            </div>
+            <LogoRta />
             <div>
               <span className="font-bold text-base md:text-lg tracking-tight text-white block leading-tight">
-                ROMA<span className="text-blue-400">R.T.A.</span>
+                ROMA <span className="text-blue-400">R.T.A.</span>
               </span>
               <span className="text-[10px] text-slate-400 uppercase tracking-widest hidden sm:block">
                 Centrale operativa

@@ -1,4 +1,5 @@
 "use client";
+import { gruppo, oraRoma, ordinaCorse } from "@/app/lib/ordine-corse";
 
 import React, { useEffect, useRef, useState } from "react";
 import { supabase } from "@/app/lib/supabase";
@@ -35,6 +36,7 @@ interface Prenotazione extends DatiEconomiciPrenotazione {
   ora_appuntamento: string;
   metodo_pagamento: string | null;
   pagato: boolean;
+  ora_inizio_effettiva: string | null;
   ora_fine_effettiva: string | null;
   roma_rta_preventivo?: PreventivoIncasso | null;
   autista_id: string | null;
@@ -60,7 +62,8 @@ export default function ListaPrenotazioni() {
   const [filterStato, setFilterStato] = useState("tutte");
 
   // DATA ODIERNA SICURA
-  const [todayStr, setTodayStr] = useState<string>("");
+  const [adesso, setAdesso] = useState("");
+  const todayStr = adesso.slice(0, 10);
 
   // TAB CENTRALE OPERATIVA
   const [tabAttivo, setTabAttivo] = useState<"oggi" | "da_assegnare" | "tutte">("oggi");
@@ -72,16 +75,13 @@ export default function ListaPrenotazioni() {
 
   useEffect(() => {
     // Calcolo data locale client-side per evitare avvisi SSR Next.js
-    const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    setTodayStr(`${y}-${m}-${day}`);
+    setAdesso(oraRoma());
 
     fetchAutisti();
     let attesa = true;
     void fetchPrenotazioni().finally(() => { attesa = false; });
     const timer = window.setInterval(() => {
+      setAdesso(oraRoma());
       if (attesa || operationLock.current || document.visibilityState !== "visible") return;
       attesa = true;
       void fetchPrenotazioni(false).finally(() => { attesa = false; });
@@ -226,8 +226,8 @@ export default function ListaPrenotazioni() {
   };
 
   // CALCOLO CONTATORI
-  const corseOggi = todayStr ? prenotazioni.filter((p) => !p.annullata_il && p.data_appuntamento === todayStr) : [];
-  const corseDaAssegnare = prenotazioni.filter((p) => !p.annullata_il && p.assegnazioni.length === 0);
+  const corseOggi = todayStr ? prenotazioni.filter((p) => !p.annullata_il && !p.ora_fine_effettiva && (p.data_appuntamento <= todayStr || p.ora_inizio_effettiva)) : [];
+  const corseDaAssegnare = prenotazioni.filter((p) => !p.annullata_il && !p.ora_fine_effettiva && p.assegnazioni.length === 0);
 
   // FILTRAGGIO IN BASE AL TAB SELEZIONATO
   let listaFiltrata = prenotazioni;
@@ -258,10 +258,12 @@ export default function ListaPrenotazioni() {
     listaFiltrata = listaFiltrata.filter((p) => p.assegnazioni.some((a) => a.autista_id === filterAutista));
   }
 
-  if (filterStato === "attive") listaFiltrata = listaFiltrata.filter((p) => !p.annullata_il);
+  if (filterStato === "attive") listaFiltrata = listaFiltrata.filter((p) => !p.annullata_il && !p.ora_fine_effettiva);
   if (filterStato === "annullate") listaFiltrata = listaFiltrata.filter((p) => !!p.annullata_il);
   if (filterStato === "rimborsi") listaFiltrata = listaFiltrata.filter(rimborsoPendente);
 
+  if (filterStato === "storico") listaFiltrata = listaFiltrata.filter(p => !!p.ora_fine_effettiva);
+  listaFiltrata = ordinaCorse(listaFiltrata);
   const hasActiveFilters = searchTerm || filterDate || filterAutista || filterStato !== "tutte";
 
   if (erroreCaricamento && !loading) return <ErroreCaricamento messaggio={erroreCaricamento} onRiprova={() => void fetchPrenotazioni()} />;
@@ -426,8 +428,9 @@ export default function ListaPrenotazioni() {
 
         <div className="rounded-xl border border-slate-200 bg-white p-3">
           <label htmlFor="filtro-stato-corsa" className="mb-1 block text-xs font-semibold text-slate-600">Stato prenotazione</label>
-          <select id="filtro-stato-corsa" value={filterStato} onChange={(e) => { setFilterStato(e.target.value); if (e.target.value === "annullate" || e.target.value === "rimborsi") setTabAttivo("tutte"); }} className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2 text-sm sm:max-w-sm">
+          <select id="filtro-stato-corsa" value={filterStato} onChange={(e) => { setFilterStato(e.target.value); if (e.target.value === "storico" || e.target.value === "annullate" || e.target.value === "rimborsi") setTabAttivo("tutte"); }} className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2 text-sm sm:max-w-sm">
             <option value="tutte">Tutti gli stati</option>
+            <option value="storico">Storico concluse</option>
             <option value="attive">Prenotazioni attive</option>
             <option value="annullate">Prenotazioni annullate</option>
             <option value="rimborsi">Rimborsi da effettuare</option>
@@ -454,7 +457,7 @@ export default function ListaPrenotazioni() {
           <>
             {/* VISTA MOBILE: CARD TOUCH COMPLETE */}
             <div className="grid grid-cols-1 gap-3 md:hidden">
-              {listaFiltrata.map((p) => {
+              {listaFiltrata.map((p, i) => {
 
                 return (
                   <div
@@ -463,6 +466,10 @@ export default function ListaPrenotazioni() {
                       !p.annullata_il && p.assegnazioni.length === 0 ? "border-amber-300 ring-2 ring-amber-400/20" : "border-slate-200"
                     }`}
                   >
+                    {(i === 0 || gruppo(listaFiltrata[i - 1], adesso) !== gruppo(p, adesso)) &&
+                      <div className="mb-1 rounded-lg bg-blue-900 px-2 py-1 text-sm font-bold text-white">{gruppo(p, adesso)}</div>}
+                    {gruppo(p, adesso).startsWith("Da verificare") && <strong className="block text-sm text-red-700">Orario passato · Corsa aperta</strong>}
+                    {p.ora_inizio_effettiva && !p.ora_fine_effettiva && !p.annullata_il && <strong className="block text-sm text-amber-800">In corso</strong>}
                     <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
                       <div>
                         <div className="text-xs font-semibold text-slate-500 flex items-center gap-1">
@@ -544,11 +551,15 @@ export default function ListaPrenotazioni() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {listaFiltrata.map((p) => {
+                  {listaFiltrata.map((p, i) => {
 
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/80 transition">
                         <td className="py-3 px-4">
+                    {(i === 0 || gruppo(listaFiltrata[i - 1], adesso) !== gruppo(p, adesso)) &&
+                      <div className="mb-1 rounded-lg bg-blue-900 px-2 py-1 text-sm font-bold text-white">{gruppo(p, adesso)}</div>}
+                    {gruppo(p, adesso).startsWith("Da verificare") && <strong className="block text-sm text-red-700">Orario passato · Corsa aperta</strong>}
+                    {p.ora_inizio_effettiva && !p.ora_fine_effettiva && !p.annullata_il && <strong className="block text-sm text-amber-800">In corso</strong>}
                           <div className="font-bold text-slate-900">
                             {new Date(p.data_appuntamento).toLocaleDateString("it-IT")}
                           </div>

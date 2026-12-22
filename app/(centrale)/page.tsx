@@ -3,7 +3,8 @@
 
 import Link from "next/link";
 import { 
-  PlusCircle, 
+  Receipt,
+  PlusCircle,
   Users, 
   FileSpreadsheet, 
   ArrowUpRight, 
@@ -28,6 +29,13 @@ export default function HomePage() {
           description: "Corse di oggi, servizi da assegnare e archivio. Gestisci autisti e stato dei pagamenti.",
           icon: ClipboardList,
           action: "Apri gestione corse",
+        },
+        {
+          href: "/ricevute",
+          title: "Ricevute",
+          description: "Controlla gli incassi da documentare e ritrova le ricevute emesse.",
+          icon: Receipt,
+          action: "Apri ricevute",
         },
         {
           href: "/pazienti",

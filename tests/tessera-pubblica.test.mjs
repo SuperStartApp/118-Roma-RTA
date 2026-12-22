@@ -124,6 +124,7 @@ test("Layout: pubblico indipendente da Auth e navigazione, centrale sempre prote
   const Root = carica("app/layout.tsx", { "next/font/google": { Inter: () => ({ className: "font" }) }, "./globals.css": {} }).default;
   const Public = carica("app/tessera-pubblica/layout.tsx").default;
   const Private = carica("app/(centrale)/layout.tsx", {
+    "@/components/LogoRta": { __esModule: true, default: () => React.createElement("img", { alt: "ROMA R.T.A." }) },
     "@/components/ComunicazioniEmail": { ConfigurazioneComunicazioni: ({ children }) => children },
     "next/navigation": { usePathname: () => "/tessera/id" },
     "@/components/AccessoCentrale": { __esModule: true, default: () => React.createElement("p", null, "Accesso richiesto"), PulsanteLogout: () => null },

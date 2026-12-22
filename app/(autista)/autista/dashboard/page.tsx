@@ -1,4 +1,6 @@
 "use client";
+import LogoRta from "@/components/LogoRta";
+import { gruppo, oraRoma, ordinaCorse } from "@/app/lib/ordine-corse";
 
 import TempiServizio from "@/components/TempiServizio";
 import RiepilogoEconomicoServizio from "@/components/RiepilogoEconomicoServizio";
@@ -57,7 +59,8 @@ export default function AutistaDashboard() {
   const [error, setError] = useState<string | null>(null);
 
   // DATA ODIERNA DEFERITA (risolve l'avviso di Next.js)
-  const [today, setToday] = useState<string>("");
+  const [adesso, setAdesso] = useState("");
+  const today = adesso.slice(0, 10);
 
   // STATI TAB E FILTRI
   const [tabAttivo, setTabAttivo] = useState<"oggi" | "future" | "storico">("oggi");
@@ -67,9 +70,10 @@ export default function AutistaDashboard() {
   const lettura = useRef({ versione: 0, inCorso: false });
 
   useEffect(() => {
-    const d=new Date();setToday(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`);
+    setAdesso(oraRoma());
     void carica();
     const aggiorna = () => {
+      setAdesso(oraRoma());
       if (!lettura.current.inCorso && document.visibilityState === "visible") void carica(false);
     };
     const timer = window.setInterval(aggiorna, 30000);
@@ -140,9 +144,9 @@ export default function AutistaDashboard() {
   // Emissione e condivisione tessera sospese finché non è disponibile una API dedicata autorizzata.
 
   // DIVISIONE IN CATEGORIE (OGGI, FUTURE, STORICO)
-  const corseOggi = today ? corse.filter(c => !c.ora_fine_effettiva && (c.data_appuntamento === today || c.ora_inizio_effettiva)) : [];
+  const corseOggi = today ? corse.filter(c => !c.ora_fine_effettiva && (c.data_appuntamento <= today || c.ora_inizio_effettiva)) : [];
   const corseFuture = today ? corse.filter(c => c.data_appuntamento > today && !c.ora_inizio_effettiva && !c.ora_fine_effettiva) : [];
-  const corseStorico = today ? corse.filter(c => Boolean(c.ora_fine_effettiva) || (c.data_appuntamento < today && !c.ora_inizio_effettiva)) : [];
+  const corseStorico = today ? corse.filter(c => Boolean(c.ora_fine_effettiva)) : [];
 
   // APPLICAZIONE FILTRO ATTIVO
   let corseVisualizzate = [];
@@ -154,6 +158,7 @@ export default function AutistaDashboard() {
     else corseVisualizzate = corseStorico;
   }
 
+  corseVisualizzate = ordinaCorse(corseVisualizzate);
   if (loading) {
     return (
       <div className="min-h-screen flex flex-col justify-center items-center bg-slate-900 text-white space-y-3">
@@ -196,11 +201,9 @@ export default function AutistaDashboard() {
       <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md border-b border-slate-800">
         <div className="max-w-2xl mx-auto px-4 py-3 flex justify-between items-center">
           <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-lg text-white shadow-sm">
-              {nomeAutista.charAt(0).toUpperCase()}
-            </div>
+            <LogoRta />
             <div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                 <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">In Servizio</span>
                 {tesseraAutista && (
@@ -315,7 +318,7 @@ export default function AutistaDashboard() {
               <p className="text-xs text-slate-400">Nessuna corsa corrisponde alla vista selezionata.</p>
             </div>
           ) : (
-            corseVisualizzate.map((corsa) => {
+            corseVisualizzate.map((corsa, i) => {
               const haIniziato = Boolean(corsa.ora_inizio_effettiva);
               const haFinito = Boolean(corsa.ora_fine_effettiva);
               const isInCorso = haIniziato && !haFinito;
@@ -332,6 +335,10 @@ export default function AutistaDashboard() {
                       : "border-slate-200 hover:border-slate-300"
                   }`}
                 >
+                    {(i === 0 || gruppo(corseVisualizzate[i - 1], adesso) !== gruppo(corsa, adesso)) &&
+                      <div className="mb-1 rounded-lg bg-blue-900 px-2 py-1 text-sm font-bold text-white">{gruppo(corsa, adesso)}</div>}
+                    {gruppo(corsa, adesso).startsWith("Da verificare") && <strong className="block text-sm text-red-700">Orario passato · Corsa aperta</strong>}
+                    {corsa.ora_inizio_effettiva && !corsa.ora_fine_effettiva && <strong className="block text-sm text-amber-800">In corso</strong>}
                   
                   {/* INTESTAZIONE SCHEDA */}
                   <div className="flex justify-between items-start border-b border-slate-100 pb-3">

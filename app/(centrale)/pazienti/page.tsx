@@ -7,9 +7,10 @@ import { supabase } from "@/app/lib/supabase";
 import ErroreCaricamento from "@/components/ErroreCaricamento";
 import { caricaPazienti, corrispondeRicercaPaziente } from "@/app/lib/pazienti";
 import Link from "next/link";
-import ComunicazioniEmail, { pulsanteWhatsApp, SceltaInvioEmail } from "@/components/ComunicazioniEmail";
-import { emailValida, type DestinatarioEmail } from "@/app/lib/comunicazioni-email";
-import { inviaEmail } from "@/app/lib/email-client";
+import ComunicazioniEmail, { pulsanteWhatsApp } from "@/components/ComunicazioniEmail";
+import { numeroWhatsApp } from "@/app/lib/whatsapp";
+import { inviaEmail, leggiConfigurazioneEmail } from "@/app/lib/email-client";
+import { emailValida } from "@/app/lib/comunicazioni-email";
 import { condividiTessera } from "@/app/lib/condivisione-tessera";
 import { apriTesseraWhatsApp } from "@/app/lib/invio-tessera-whatsapp";
 import { idPazienteValido, linkTesseraInterna } from "@/app/lib/id-paziente";
@@ -57,8 +58,9 @@ export default function PazientiPage() {
   const [search, setSearch] = useState("");
 
   // STATI MODAL MODIFICA / CREAZIONE
-  const [sceltaEmail, setSceltaEmail] = useState<DestinatarioEmail | "">("");
-  const [esitoEmail, setEsitoEmail] = useState("");
+  const [posta, setPosta] = useState(false);
+  const [chat, setChat] = useState(false);
+  const [ultimo, setUltimo] = useState<string>();
   const [modalAperto, setModalAperto] = useState(false);
   const [isNuovoPaziente, setIsNuovoPaziente] = useState(false);
   const [salvataggioInCorso, setSalvataggioInCorso] = useState(false);
@@ -125,9 +127,8 @@ export default function PazientiPage() {
   }
 
   // APRI MODAL MODIFICA
-  const apriModifica = (p: PazienteConStorico) => {
+  const apriModifica = (p: PazienteConStorico, emetti = false) => {
     setErroreSalvataggio("");
-    setSceltaEmail("");
     setIsNuovoPaziente(false);
     setFormPaziente({
       id: p.id,
@@ -142,19 +143,19 @@ export default function PazientiPage() {
       luogo_nascita: p.luogo_nascita || "",
       peso_approssimativo: String(p.peso_approssimativo ?? ""),
       patologia: p.patologia || "",
-      numero_tessera: p.numero_tessera || "",
+      numero_tessera: emetti ? "auto" : p.numero_tessera || "",
       anno_tessera: p.anno_tessera ?? ""
     });
+    setPosta(false); setChat(false);
     setModalAperto(true);
   };
 
   // APRI MODAL NUOVO PAZIENTE
   const apriNuovo = () => {
     setErroreSalvataggio("");
-    setSceltaEmail("");
     setIsNuovoPaziente(true);
     setFormPaziente({
-      id: "",
+      id: crypto.randomUUID(),
       nome: "",
       cognome: "",
       telefono: "",
@@ -169,6 +170,7 @@ export default function PazientiPage() {
       numero_tessera: "",
       anno_tessera: ""
     });
+    setPosta(false); setChat(false);
     setModalAperto(true);
   };
 
@@ -183,7 +185,27 @@ export default function PazientiPage() {
       return;
     }
     const emettiTessera = formPaziente.numero_tessera === "auto";
-    setEsitoEmail("");
+    const codiceFiscale = formPaziente.codice_fiscale.replace(/\s/g, "").toUpperCase();
+    if (emettiTessera && !codiceFiscale) {
+      setErroreSalvataggio("Inserisci il codice fiscale per emettere la tessera.");
+      return;
+    }
+    if (emettiTessera && !window.confirm("Confermi l'emissione della tessera per questo paziente?")) return;
+    const telefono = formPaziente.telefono.trim();
+    if ((posta || chat) && (!codiceFiscale || !formPaziente.numero_tessera)) {
+      setErroreSalvataggio("Per condividere servono tessera e codice fiscale.");
+      return;
+    }
+    if ((posta && !emailValida(email)) || (chat && !numeroWhatsApp(telefono))) {
+      setErroreSalvataggio("Controlla i recapiti selezionati per la tessera.");
+      return;
+    }
+    if ((posta || chat) && !window.confirm("Confermi dopo il salvataggio?" +
+      (posta ? "\nInvio tessera a " + email : "") +
+      (chat ? "\nApertura WhatsApp per " + telefono : ""))) return;
+    const finestra = chat ? window.open("about:blank", "_blank") : null;
+    if (finestra) finestra.opener = null;
+    setUltimo(undefined);
     setEsitoSalvataggio("");
     setSalvataggioInCorso(true);
 
@@ -195,7 +217,7 @@ export default function PazientiPage() {
         cognome: formPaziente.cognome.trim(),
         telefono: formPaziente.telefono.trim() || null,
         ...((email || null) !== formPaziente.emailOriginale ? { email: email || null } : {}),
-        codice_fiscale: formPaziente.codice_fiscale.trim().toUpperCase() || null,
+        codice_fiscale: codiceFiscale || null,
         residenza: formPaziente.residenza.trim() || null,
         data_nascita: formPaziente.data_nascita || null,
         luogo_nascita: formPaziente.luogo_nascita.trim() || null,
@@ -204,10 +226,15 @@ export default function PazientiPage() {
         ...(emettiTessera ? { numero_tessera: 0 } : {}),
       };
 
-      const salvataggio = isNuovoPaziente ? supabase.from("pazienti").insert([payload])
+      const salvataggio = isNuovoPaziente ? supabase.from("pazienti").insert([{ ...payload, id: formPaziente.id }])
         : supabase.from("pazienti").update(payload).eq("id", formPaziente.id);
-      const { data: salvato, error } = await salvataggio.select("*").abortSignal(richiesta.signal).single();
-      if (error) throw error;
+      const campi = "*";
+      const esito = await salvataggio.select(campi).abortSignal(richiesta.signal).single();
+      const conferma = isNuovoPaziente && esito.error?.code === "23505"
+        ? await supabase.from("pazienti").select(campi).eq("id", formPaziente.id).abortSignal(richiesta.signal).single()
+        : esito;
+      if (conferma.error) throw conferma.error;
+      const salvato = conferma.data;
 
       setPazienti((precedenti) => {
         const esistente = precedenti.find((p) => p.id === salvato.id);
@@ -221,12 +248,34 @@ export default function PazientiPage() {
       if (emettiTessera) {
         if (salvato.numero_tessera && salvato.anno_tessera) {
           setEsitoSalvataggio("Tessera n. " + formattaNumero(salvato.numero_tessera) + " assegnata per il " + salvato.anno_tessera + ".");
-          if (sceltaEmail) void inviaEmail("tessera", salvato.id, sceltaEmail, email, true).then(setEsitoEmail);
         } else {
           setEsitoSalvataggio("Scheda salvata. Il database non ha assegnato la tessera.");
         }
       }
+      if (posta || chat) {
+        if (!salvato.numero_tessera || !salvato.codice_fiscale || !Number.isInteger(salvato.anno_tessera) || salvato.anno_tessera < annoCorrente
+          || (chat && salvato.telefono !== telefono) || (posta && salvato.email !== email)) {
+          finestra?.close();
+          setEsitoSalvataggio("Scheda salvata. Nessun invio. Verifica tessera, anno e recapiti prima di riprovare.");
+          return;
+        }
+        setUltimo(salvato.id);
+        setEsitoSalvataggio("Scheda e tessera salvate.");
+        if (chat) await apriWhatsApp(salvato, finestra);
+        if (posta) {
+          try {
+            const config = await leggiConfigurazioneEmail();
+            const messaggio = config.modo === "reale"
+              ? await inviaEmail("tessera", salvato.id, "paziente", email, false)
+              : "Email non inviata. Invio reale disabilitato.";
+            setEsitoSalvataggio("Scheda e tessera salvate. " + messaggio);
+          } catch {
+            setEsitoSalvataggio("Scheda e tessera salvate. Servizio email non disponibile.");
+          }
+        }
+      }
     } catch {
+      finestra?.close();
       setErroreSalvataggio(richiesta.signal.aborted
         ? "Il database non ha risposto in tempo. Verifica nella rubrica se la scheda è stata salvata prima di riprovare."
         : "Impossibile confermare il salvataggio. Verifica la scheda paziente e riprova.");
@@ -250,7 +299,7 @@ export default function PazientiPage() {
   };
 
   // WHATSAPP
-  const apriWhatsApp = async (p: PazienteConStorico) => {
+  const apriWhatsApp = async (p: PazienteConStorico, finestra?: Window | null) => {
     if (condivisioneInCorso) return;
     setPazienteCondivisione(String(p.id)); setErroreCondivisione(false); setWhatsappPronto(null);
     if (!p.numero_tessera) {
@@ -260,7 +309,7 @@ export default function PazientiPage() {
     try {
       const risultato = await apriTesseraWhatsApp(p.id, p.telefono || "", {
         creaLink: id => condividiTessera(id, "crea"),
-        apriFinestra: () => window.open("about:blank", "_blank"),
+        apriFinestra: () => finestra === undefined ? window.open("about:blank", "_blank") : finestra,
       });
       setWhatsappPronto(risultato.url);
       setEsitoCondivisione(risultato.aperto
@@ -273,14 +322,24 @@ export default function PazientiPage() {
   };
 
   const filteredPazienti = pazienti.filter((p) => corrispondeRicercaPaziente(p, search));
+  const annoCorrente = Number(new Intl.DateTimeFormat("it-IT", { year: "numeric", timeZone: "Europe/Rome" }).format(new Date()));
 
   if (erroreCaricamento && !loading) return <ErroreCaricamento messaggio={erroreCaricamento} onRiprova={() => void fetchPazientiEStorico()} />;
 
   return (
     <div className="min-h-screen bg-slate-50 py-6 px-4 md:px-8">
       <div className="max-w-6xl mx-auto space-y-6">
+        {ultimo && <div className="space-y-2 rounded-xl border bg-white p-3 text-sm">
+          {ultimo === pazienteCondivisione && <p role="status">{esitoCondivisione}</p>}
+          {ultimo === pazienteCondivisione && whatsappPronto && <a className="block text-green-800 underline" href={whatsappPronto} target="_blank" rel="noopener noreferrer">Apri WhatsApp</a>}
+          <p>In caso di errore controlla lo storico prima di riprovare.</p>
+          <ComunicazioniEmail key={ultimo} tipo="tessera" id={ultimo} whatsapp={<button className={pulsanteWhatsApp}
+            disabled={condivisioneInCorso} onClick={() => {
+              const paziente = pazienti.find(p => p.id === ultimo);
+              if (paziente && window.confirm("Preparare un nuovo link per " + paziente.telefono + "?")) void apriWhatsApp(paziente);
+            }}>Riprova WhatsApp</button>} />
+        </div>}
         {esitoSalvataggio && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-950">{esitoSalvataggio}</p>}
-        {esitoEmail && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-950">{esitoEmail}</p>}
         
         {/* INTESTAZIONE */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-slate-200">
@@ -350,15 +409,17 @@ export default function PazientiPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredPazienti.map((p) => {
               const haTessera = Boolean(p.numero_tessera);
+              const condivisibile = haTessera && (p.anno_tessera ?? 0) >= annoCorrente;
+              const tesseraCompleta = haTessera && Boolean(p.codice_fiscale?.trim());
               const whatsapp = <button
                 type="button"
                 onClick={() => apriWhatsApp(p)}
-                disabled={condivisioneInCorso || !p.telefono?.trim() || !haTessera}
+                disabled={condivisioneInCorso || !p.telefono?.trim() || !condivisibile}
                 className={pulsanteWhatsApp}
-                title={!p.telefono?.trim() ? "Aggiungi un numero telefonico nella scheda paziente" : !haTessera ? "Numero tessera non ancora assegnato" : "Invia il collegamento alla tessera su WhatsApp"}
+                title={!p.telefono?.trim() ? "Aggiungi un numero telefonico nella scheda paziente" : "Invia il collegamento alla tessera su WhatsApp"}
               >
                 <MessageSquare size={16} aria-hidden />
-                <span>{!p.telefono?.trim() ? "Telefono mancante" : !haTessera ? "Tessera da assegnare" : condivisioneInCorso && pazienteCondivisione === String(p.id) ? "Preparazione WhatsApp..." : "Invia tessera WhatsApp"}</span>
+                <span>{!p.telefono?.trim() ? "Telefono mancante" : condivisioneInCorso && pazienteCondivisione === String(p.id) ? "Preparazione WhatsApp..." : "Invia tessera WhatsApp"}</span>
               </button>;
 
               return (
@@ -377,7 +438,7 @@ export default function PazientiPage() {
                           {haTessera && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
                               <ShieldCheck size={11} className="text-amber-600" />
-                              Socio #{formattaNumero(p.numero_tessera)}
+                              {condivisibile ? "Tessera valida" : "Tessera scaduta"} · #{formattaNumero(p.numero_tessera)}
                             </span>
                           )}
                         </div>
@@ -432,9 +493,11 @@ export default function PazientiPage() {
                   </div>}
                   {/* Barra Azioni */}
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-                    {haTessera && idPazienteValido(p.id)
-                      ? <ComunicazioniEmail tipo="tessera" id={p.id} whatsapp={whatsapp} />
-                      : whatsapp}
+                    {!haTessera && idPazienteValido(p.id) && <button type="button" className={pulsanteWhatsApp}
+                      onClick={() => apriModifica(p, true)}>Emetti tessera</button>}
+                    {tesseraCompleta && idPazienteValido(p.id) && <ComunicazioniEmail tipo="tessera" id={p.id}
+                      invioConsentito={condivisibile} whatsapp={condivisibile ? whatsapp : undefined} />}
+                    {haTessera && !tesseraCompleta && <p className="text-sm text-amber-900">Aggiungi il codice fiscale nella scheda per stampare o condividere la tessera.</p>}
                     <div className="flex flex-wrap items-center gap-1.5">
                       {haTessera && <button type="button" disabled={condivisioneInCorso} onClick={() => void revocaLink(p.id)} className="min-h-11 rounded-lg border px-3 text-xs font-bold disabled:opacity-50">Revoca link</button>}
                       {haTessera && idPazienteValido(p.id) && (
@@ -529,9 +592,11 @@ export default function PazientiPage() {
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Codice Fiscale</label>
+                  <label htmlFor="paziente-codice-fiscale" className="font-bold text-slate-700 block mb-1">Codice fiscale{formPaziente.numero_tessera === "auto" ? " *" : ""}</label>
                   <input
                     type="text"
+                    id="paziente-codice-fiscale"
+                    required={formPaziente.numero_tessera === "auto"}
                     placeholder="16 caratteri"
                     value={formPaziente.codice_fiscale}
                     onChange={(e) => setFormPaziente({ ...formPaziente, codice_fiscale: e.target.value.toUpperCase() })}
@@ -586,7 +651,6 @@ export default function PazientiPage() {
 
               <label className="block font-bold text-slate-700">Email anagrafica facoltativa
                 <input type="email" autoComplete="email" maxLength={254} value={formPaziente.email}
-                  onChange={(e) => { setSceltaEmail(""); setFormPaziente({ ...formPaziente, email: e.target.value }); }}
                   className="block w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5" />
               </label>
 
@@ -631,9 +695,14 @@ export default function PazientiPage() {
                 </div>
               </div>
 
-              {formPaziente.numero_tessera === "auto" && <SceltaInvioEmail email={formPaziente.email.trim()}
-                scelta={sceltaEmail} onChange={setSceltaEmail} etichetta="Invia email dopo l’emissione della tessera, se abilitata" />}
-
+              {formPaziente.numero_tessera && (formPaziente.numero_tessera === "auto" || formPaziente.anno_tessera >= annoCorrente) &&
+                <fieldset disabled={salvataggioInCorso} className="rounded-xl bg-blue-50 p-3 text-sm text-blue-950">
+                  <legend className="font-bold">Tessera al salvataggio</legend>
+                  <label className="flex min-h-11 items-center gap-2 break-all"><input type="checkbox" checked={posta}
+                    onChange={e => setPosta(e.target.checked)} />Invia email {formPaziente.email}</label>
+                  <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={chat}
+                    onChange={e => setChat(e.target.checked)} />Apri WhatsApp {formPaziente.telefono}</label>
+                </fieldset>}
               {erroreSalvataggio && <p role="alert" className="text-sm font-semibold text-red-700">{erroreSalvataggio}</p>}
               {/* Pulsanti Modal */}
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
